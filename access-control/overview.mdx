@@ -1,0 +1,159 @@
+---
+title: "Access Control"
+description: "Protect applications with policy-based access control rules"
+---
+
+Authelia evaluates every proxied request against a list of access control rules to decide whether to allow, challenge, or deny it. Rules are checked in order and the first match wins. If no rule matches, the `default_policy` applies.
+
+<Note>
+  Access control configuration does not apply to OpenID Connect 1.0 flows. See the [OpenID Connect](/identity-provider/openid-connect) page for details on OIDC authorization policies.
+</Note>
+
+## Policies
+
+Each rule (and the default) maps to one of four policies:
+
+<AccordionGroup>
+  <Accordion title="bypass">
+    Skip all authentication. Anyone — including unauthenticated users — can access the resource.
+
+    **Limitation:** `bypass` cannot be combined with a `subject` criterion because determining a subject requires at least one-factor authentication. See [Rule Matching Concept 2](/access-control/rules#subject-criteria-requires-authentication) for details.
+  </Accordion>
+  <Accordion title="one_factor">
+    Require the user to authenticate with a username and password (1FA). Users who have already completed 2FA also satisfy this policy.
+  </Accordion>
+  <Accordion title="two_factor">
+    Require the user to complete two-factor authentication (password + a second factor such as TOTP or WebAuthn). This is the highest available authentication level.
+  </Accordion>
+  <Accordion title="deny">
+    Block access outright. The user receives an error response regardless of their authentication state.
+
+    This is the recommended `default_policy` for any Authelia installation. Resources you do not want to protect at all should not be forwarded through Authelia at all, for performance reasons.
+  </Accordion>
+</AccordionGroup>
+
+## Default policy
+
+The `default_policy` is applied when no rule matches the incoming request. Authelia strongly recommends setting this to `deny`:
+
+```yaml
+access_control:
+  default_policy: 'deny'
+```
+
+If `access_control` is omitted from configuration entirely, Authelia behaves as if `default_policy: deny` is set — all requests are denied.
+
+## Rule evaluation order
+
+<Warning>
+  Rules are evaluated **top-to-bottom**. The **first** rule where every criterion matches is the one that applies. Rules below it are never consulted for that request.
+
+  Always order more-specific rules above less-specific rules, and place `bypass` rules carefully — an early `bypass` for a broad domain pattern may shadow a stricter rule lower in the list.
+</Warning>
+
+The logic Authelia uses internally is straightforward:
+
+<Steps>
+  <Step title="Iterate rules in order">
+    Starting from the first rule in the list, check each rule against the incoming request.
+  </Step>
+  <Step title="Test all criteria">
+    A rule matches only when **all** of its criteria match simultaneously (domain/domain_regex, resources, methods, networks, subject). Omitted criteria always match.
+  </Step>
+  <Step title="Apply the matched policy">
+    The policy of the first fully-matching rule is applied immediately. The remaining rules are skipped.
+  </Step>
+  <Step title="Fall back to default_policy">
+    If no rule matches, the `default_policy` is applied.
+  </Step>
+</Steps>
+
+## Rule criteria overview
+
+Each rule can match on any combination of the following criteria. All criteria in a rule must match for the rule to apply.
+
+| Criterion | What it matches |
+|-----------|----------------|
+| `domain` | Exact hostname or wildcard subdomain pattern (e.g., `*.example.com`) |
+| `domain_regex` | Go regular expression against the hostname, with optional `(?P<User>...)` / `(?P<Group>...)` named groups |
+| `resources` | Regular expression(s) matched against the request path and query string |
+| `methods` | HTTP method(s): `GET`, `POST`, `PUT`, `DELETE`, `HEAD`, `OPTIONS`, `PATCH`, `TRACE`, `CONNECT`, and WebDAV methods |
+| `networks` | Source IP, CIDR range, or named network group |
+| `subject` | Authenticated user (`user:username`) or group membership (`group:groupname`) |
+
+See [Access Control Rules](/access-control/rules) for full details and examples for each criterion.
+
+## Complete example
+
+The following is a realistic `access_control` configuration block drawn directly from the Authelia configuration template:
+
+```yaml
+definitions:
+  network:
+    internal:
+      - '10.10.0.0/16'
+      - '192.168.2.0/24'
+    vpn: '10.9.0.0/16'
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    # Fully public site — no authentication required
+    - domain: 'public.example.com'
+      policy: 'bypass'
+
+    # Bypass CORS preflight requests on all subdomains
+    - domain: '*.example.com'
+      policy: 'bypass'
+      methods:
+        - 'OPTIONS'
+
+    # Internal/VPN clients only need one factor for secure.example.com
+    - domain: 'secure.example.com'
+      policy: 'one_factor'
+      networks:
+        - 'internal'
+        - 'vpn'
+        - '192.168.1.0/24'
+        - '10.0.0.1'
+
+    # Everyone else on secure.example.com needs two factors
+    - domain:
+        - 'secure.example.com'
+        - 'private.example.com'
+      policy: 'two_factor'
+
+    # Admins are denied access to the mail server
+    - domain: 'mx2.mail.example.com'
+      subject: 'group:admins'
+      policy: 'deny'
+
+    # Admins and moderators need two factors everywhere else
+    - domain: '*.example.com'
+      subject:
+        - 'group:admins'
+        - 'group:moderators'
+      policy: 'two_factor'
+
+    # Dev group restricted to their own path on dev.example.com
+    - domain: 'dev.example.com'
+      resources:
+        - '^/groups/dev/.*$'
+      subject: 'group:dev'
+      policy: 'two_factor'
+```
+
+## Testing rules
+
+Use the `authelia access-control check-policy` CLI command to verify that your rules produce the expected outcome for a given request without having to trigger a real browser flow:
+
+```bash
+authelia access-control check-policy \
+  --config /etc/authelia/configuration.yml \
+  --url https://secure.example.com/dashboard \
+  --username john \
+  --method GET \
+  --ip 192.168.1.50
+```
+
+The command outputs which rule matched (or that the default policy applied) and the resulting access level, making it easy to debug rule ordering issues.

@@ -1,0 +1,275 @@
+---
+title: "Second Factor Authentication"
+description: "TOTP, WebAuthn, and Duo Push second-factor methods"
+---
+
+Second-factor authentication (2FA) adds a second verification step after the first-factor password check. Authelia supports three second-factor methods: **TOTP** (time-based one-time passwords), **WebAuthn / FIDO2** (hardware and platform authenticators), and **Duo Push** (mobile push notifications).
+
+## When 2FA is required
+
+Whether a user must complete a second factor depends on the access control policy applied to the resource they are accessing. The `two_factor` policy level requires both first and second factor:
+
+```yaml
+access_control:
+  default_policy: 'deny'
+  rules:
+    - domain: 'secure.example.com'
+      policy: 'two_factor'
+    - domain: 'public.example.com'
+      policy: 'one_factor'
+```
+
+The `default_2fa_method` setting controls which method is pre-selected for new users and for users whose preferred method has been disabled:
+
+```yaml
+default_2fa_method: 'totp'   # Options: totp, webauthn, mobile_push
+```
+
+---
+
+## TOTP
+
+Time-based One-Time Passwords (TOTP) follow [RFC 6238](https://datatracker.ietf.org/doc/html/rfc6238). Users register an authenticator app that generates a rotating code, which they enter alongside their password.
+
+### Compatible apps
+
+<CardGroup cols={3}>
+  <Card title="Google Authenticator" icon="google">
+    Available on iOS and Android. Supports SHA1/6-digit codes.
+  </Card>
+  <Card title="Authy" icon="mobile">
+    Cross-device sync with encrypted backups. iOS, Android, and desktop.
+  </Card>
+  <Card title="1Password" icon="lock">
+    Integrated TOTP within the 1Password password manager.
+  </Card>
+  <Card title="Bitwarden" icon="shield">
+    TOTP available in Bitwarden Premium and Teams plans.
+  </Card>
+  <Card title="Aegis" icon="key">
+    Open-source Android authenticator with encrypted local backups.
+  </Card>
+  <Card title="Raivo OTP" icon="apple">
+    Open-source iOS authenticator with iCloud sync.
+  </Card>
+</CardGroup>
+
+### Configuration
+
+```yaml
+totp:
+  disable: false
+
+  ## The issuer name shown in the authenticator app.
+  issuer: 'authelia.com'
+
+  ## Hashing algorithm. SHA1 is the most widely supported.
+  ## Read docs before changing: https://www.authelia.com/c/totp#algorithm
+  algorithm: 'SHA1'
+
+  ## Number of digits. Must be 6 or 8.
+  digits: 6
+
+  ## Period in seconds for which each code is valid.
+  period: 30
+
+  ## Number of periods either side of the current period that are also accepted.
+  ## Compensates for clock skew between the server and the authenticator device.
+  skew: 1
+
+  ## Size in bytes of the generated TOTP secret. Minimum is 20.
+  secret_size: 32
+
+  ## Restrict which algorithms users may choose when registering.
+  allowed_algorithms:
+    - 'SHA1'
+
+  ## Restrict which digit counts users may choose.
+  allowed_digits:
+    - 6
+
+  ## Restrict which periods users may choose.
+  allowed_periods:
+    - 30
+
+  ## Prevent reuse of a code within its validity window.
+  disable_reuse_security_policy: false
+```
+
+<AccordionGroup>
+  <Accordion title="Algorithm support notes">
+    Most authenticator apps only support **SHA1** with 6 digits and a 30-second period. SHA256 and SHA512 are supported by fewer apps. Changing `algorithm`, `digits`, or `period` only affects **newly registered** TOTP credentials — existing registrations are unaffected.
+  </Accordion>
+  <Accordion title="Skew and clock accuracy">
+    `skew: 1` means Authelia accepts the previous and next code in addition to the current one — a window of 3 codes (90 seconds with a 30-second period). Authelia validates NTP time at startup to ensure the server clock is accurate. This is configured under the `ntp:` key.
+  </Accordion>
+  <Accordion title="Reuse prevention">
+    By default, once a TOTP code is used successfully it cannot be used again within the same period. Set `disable_reuse_security_policy: true` only if you have a specific reason to allow replays.
+  </Accordion>
+</AccordionGroup>
+
+### Registration flow
+
+<Steps>
+  <Step title="User initiates TOTP registration">
+    The user navigates to **Settings** in the Authelia portal and selects **Add TOTP device**.
+  </Step>
+  <Step title="QR code is displayed">
+    Authelia generates a new TOTP secret and displays it as a QR code. The secret is encoded in an `otpauth://` URI containing the issuer, account name, algorithm, digits, and period.
+  </Step>
+  <Step title="User scans the QR code">
+    The user opens their authenticator app and scans the QR code. Alternatively, they can enter the Base32-encoded secret key manually.
+  </Step>
+  <Step title="User confirms registration">
+    The user enters the current 6-digit (or 8-digit) code from their app. Authelia validates the code and saves the registration.
+  </Step>
+</Steps>
+
+---
+
+## WebAuthn / FIDO2
+
+WebAuthn (part of the FIDO2 standard) allows users to authenticate with a hardware security key or a platform authenticator (built into the device). It provides phishing-resistant second-factor authentication because credentials are cryptographically bound to the origin domain.
+
+### Supported authenticator types
+
+<CardGroup cols={2}>
+  <Card title="Hardware security keys" icon="usb">
+    YubiKey, SoloKey, Titan Security Key, and other FIDO2-certified devices connected via USB, NFC, or Bluetooth.
+  </Card>
+  <Card title="Platform authenticators" icon="fingerprint">
+    Built-in authenticators such as Touch ID (macOS/iOS), Face ID (iOS), Windows Hello, and Android biometrics.
+  </Card>
+</CardGroup>
+
+### Configuration
+
+```yaml
+webauthn:
+  disable: false
+
+  ## Enables passwordless passkey login (see Passkeys page).
+  enable_passkey_login: false
+
+  ## Display name shown in browser prompts.
+  display_name: 'Authelia'
+
+  ## Attestation conveyance preference. Options: none, indirect, direct.
+  ## 'indirect' requests an attestation statement without requiring a specific format.
+  attestation_conveyance_preference: 'indirect'
+
+  ## Timeout for WebAuthn browser dialogues.
+  timeout: '60 seconds'
+
+  ## Authenticator filtering.
+  filtering:
+    ## Prohibit authenticators that declare their credentials can be exported.
+    prohibit_backup_eligibility: false
+
+    ## Allow only specific authenticator models by AAGUID.
+    permitted_aaguids: []
+
+    ## Block specific authenticator models by AAGUID.
+    prohibited_aaguids: []
+
+  ## Selection criteria for registration.
+  selection_criteria:
+    ## 'cross-platform' for hardware keys, 'platform' for built-in authenticators.
+    attachment: 'cross-platform'
+
+    ## Discoverable credentials (resident keys). Options: discouraged, preferred, required.
+    discoverability: 'discouraged'
+
+    ## Whether the authenticator must verify user presence. Options: required, preferred, discouraged.
+    user_verification: 'preferred'
+
+  ## FIDO Alliance MDS3 metadata validation.
+  metadata:
+    enabled: false
+    cache_policy: 'strict'
+    validate_trust_anchor: true
+    validate_entry: true
+    validate_entry_permit_zero_aaguid: false
+    validate_status: true
+```
+
+### MDS3 metadata validation
+
+When `metadata.enabled: true`, Authelia fetches the FIDO Alliance Metadata Service (MDS3) to validate the authenticity of authenticators during registration.
+
+<AccordionGroup>
+  <Accordion title="validate_trust_anchor">
+    Checks that the attestation certificate presented by the authenticator is signed by a CA listed in the MDS3 metadata for that authenticator model.
+  </Accordion>
+  <Accordion title="validate_entry">
+    Confirms that the authenticator's AAGUID is present in the MDS3 dataset. Disable this (`validate_entry: false`) only if you need to allow virtual or non-conformant authenticators.
+  </Accordion>
+  <Accordion title="validate_entry_permit_zero_aaguid">
+    Some authenticators (notably Apple Passkeys used as a platform authenticator) may present a zero AAGUID. Set to `true` to allow these through entry validation.
+  </Accordion>
+  <Accordion title="cache_policy">
+    Controls how aggressively Authelia caches the MDS3 metadata. `strict` respects the service's cache headers exactly; `relaxed` may cache for longer.
+  </Accordion>
+</AccordionGroup>
+
+### Registration and authentication flow
+
+<Steps>
+  <Step title="User initiates WebAuthn registration">
+    The user navigates to **Settings** and selects **Add security key**. Authelia creates a registration challenge and sends it to the browser.
+  </Step>
+  <Step title="Browser prompts for authenticator interaction">
+    The browser displays a dialogue asking the user to insert and activate their security key or interact with the platform authenticator (e.g., Touch ID, Windows Hello).
+  </Step>
+  <Step title="Authenticator creates a credential">
+    The authenticator generates a new key pair for the Authelia origin. The public key and credential ID are returned to Authelia, which stores them.
+  </Step>
+  <Step title="Subsequent logins">
+    When the user logs in, Authelia sends an authentication challenge. The browser prompts the user to activate the registered authenticator. The authenticator signs the challenge with the private key, and Authelia verifies the signature against the stored public key.
+  </Step>
+</Steps>
+
+---
+
+## Duo Push
+
+Duo Push sends a notification to the user's mobile device via the Duo Security mobile app. Users tap **Approve** or **Deny** to complete authentication.
+
+### Prerequisites
+
+You need a Duo Security account with an application of type **Partner Auth API**. The application provides the hostname, integration key, and secret key used below.
+
+### Configuration
+
+```yaml
+duo_api:
+  disable: false
+  hostname: 'api-123456789.example.com'
+  integration_key: 'ABCDEF'
+  secret_key: '1234567890abcdefghifjkl'
+  enable_self_enrollment: false
+```
+
+<Note>
+  `secret_key` can be provided as a file secret instead of an inline value. See the [secrets documentation](https://www.authelia.com/c/secrets) for details.
+</Note>
+
+Setting `enable_self_enrollment: true` allows users to enroll their device in Duo through Authelia's portal rather than requiring pre-enrollment in the Duo admin panel.
+
+### How it works
+
+<Steps>
+  <Step title="Second-factor prompt">
+    After successful first-factor login, Authelia contacts the Duo API and sends a push notification to the user's enrolled device.
+  </Step>
+  <Step title="User responds on mobile">
+    The user opens the Duo Mobile app and taps **Approve** to confirm the login, or **Deny** to block it.
+  </Step>
+  <Step title="Authelia receives the response">
+    Authelia polls the Duo API for the result and either grants access or returns an authentication error.
+  </Step>
+</Steps>
+
+<Warning>
+  Duo Push requires outbound internet access from the Authelia server to the Duo API endpoint (`api-*.duosecurity.com`). Ensure your firewall allows this traffic.
+</Warning>

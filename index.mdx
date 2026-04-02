@@ -1,97 +1,67 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Authelia"
+description: "The Single Sign-On Multi-Factor portal for web apps — OpenID Certified™"
 ---
 
-## Setting up
+Authelia is an open-source authentication and authorization server that provides **Single Sign-On (SSO)** and **Multi-Factor Authentication (MFA)** for your web applications. It integrates with your existing reverse proxy to protect any app without modifying the app itself.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get Authelia running with Docker Compose in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Deployment Options" icon="server" href="/deployment">
+    Docker, Kubernetes, bare metal — choose your platform
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Authentication Methods" icon="shield-check" href="/authentication/first-factor">
+    Passwords, TOTP, WebAuthn, Passkeys, and Duo Push
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Access Control" icon="lock" href="/access-control/overview">
+    Fine-grained rules by domain, path, user, and group
   </Card>
-</Columns>
+  <Card title="OpenID Connect" icon="key" href="/identity-provider/openid-connect">
+    Act as a certified OAuth 2.0 / OIDC identity provider
+  </Card>
+  <Card title="Integrations" icon="plug" href="/integrations/traefik">
+    Traefik, NGINX, Caddy, Envoy, and Kubernetes
+  </Card>
+</CardGroup>
 
-## Create beautiful pages
+## How Authelia works
 
-Everything you need to create world-class documentation.
+Authelia sits alongside your reverse proxy and acts as the authentication decision point for all incoming requests. Your proxy asks Authelia "is this user allowed?" before forwarding traffic to your application.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+<Steps>
+  <Step title="User visits a protected application">
+    The reverse proxy intercepts the request and checks with Authelia via a ForwardAuth or AuthRequest sub-request.
+  </Step>
+  <Step title="Authelia evaluates the request">
+    Authelia checks the user's session against your access control rules — by domain, path, HTTP method, IP, and group membership.
+  </Step>
+  <Step title="User authenticates if needed">
+    If no valid session exists, Authelia redirects the user to its portal for first-factor (password) and optionally second-factor (TOTP, WebAuthn, etc.) authentication.
+  </Step>
+  <Step title="Access is granted">
+    Once authenticated, Authelia sets a session cookie and the proxy forwards the request to the protected application, passing user identity headers.
+  </Step>
+</Steps>
 
-## Need inspiration?
+## Key capabilities
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<CardGroup cols={2}>
+  <Card title="Multi-Factor Authentication" icon="mobile-screen">
+    TOTP, WebAuthn/FIDO2 security keys, Passkeys (passwordless), and Duo Push notifications
+  </Card>
+  <Card title="OpenID Connect 1.0" icon="certificate">
+    OpenID Certified™ Identity Provider supporting authorization code, implicit, and hybrid flows
+  </Card>
+  <Card title="LDAP & Active Directory" icon="sitemap">
+    Integrate with your existing directory service for user authentication and group management
+  </Card>
+  <Card title="High Availability" icon="database">
+    Redis session storage and PostgreSQL/MySQL for horizontally scalable deployments
+  </Card>
+</CardGroup>
+
+<Note>
+  Authelia is licensed under the [Apache 2.0 License](https://github.com/authelia/authelia/blob/master/LICENSE) and is OpenID Certified™ for Basic OP, Implicit OP, Hybrid OP, Form Post OP, and Config OP profiles.
+</Note>

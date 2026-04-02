@@ -1,0 +1,881 @@
+---
+title: "CLI Reference"
+description: "Complete reference for the authelia command-line tool"
+---
+
+The `authelia` binary is built on [Cobra](https://github.com/spf13/cobra) and exposes a tree of subcommands for running the server, managing configuration, cryptographic operations, and direct database administration.
+
+<Note>
+  All subcommands that interact with the database accept persistent flags for connecting to SQLite, MySQL, or PostgreSQL. Pass `--config` (or set `X_AUTHELIA_CONFIG`) to load connection details from a configuration file instead of using individual flags.
+</Note>
+
+---
+
+## authelia
+
+Start the Authelia server.
+
+```bash
+authelia [flags]
+```
+
+**Examples**
+
+```bash
+authelia --config /etc/authelia/config.yml --config /etc/authelia/access-control.yml
+authelia --config /etc/authelia/config.yml,/etc/authelia/access-control.yml
+authelia --config /etc/authelia/config/
+```
+
+**Flags**
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--config` | `-c` | `configuration.yml` | Configuration files or directories to load. Accepts a comma-separated list or multiple `--config` flags. |
+| `--config.experimental.filters` | | `""` | Comma-separated list of filters to apply to all configuration files before parsing. Valid values: `template`, `expand-env`. |
+
+<Tip>
+  Config paths can be set via the `X_AUTHELIA_CONFIG` environment variable. If both the environment variable and the `--config` flag are specified, the environment variable is ignored.
+</Tip>
+
+---
+
+## authelia build-info
+
+Display version and build metadata embedded at compile time.
+
+```bash
+authelia build-info [flags]
+```
+
+**Example**
+
+```bash
+authelia build-info
+authelia build-info --verbose
+```
+
+**Flags**
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--verbose` | `-v` | `false` | Enable verbose output including Go build settings and all dependency versions. |
+
+**Sample output**
+
+```
+Last Tag: v4.38.0
+State: tagged
+Branch: master
+Commit: abc1234def5678
+Build Number: 1234
+Build OS: linux
+Build Arch: amd64
+Build Compiler: gc
+Build Date: 2024-01-15T10:00:00Z
+Development: false
+Extra:
+
+Go:
+    Version: go1.21.0
+    Module Path: github.com/authelia/authelia/v4
+    Executable Path: authelia
+```
+
+---
+
+## authelia config
+
+Subcommand group for configuration-related operations.
+
+```bash
+authelia config [subcommand]
+```
+
+### authelia config validate
+
+Validate a configuration file against Authelia's internal validation rules. Exits non-zero if the configuration contains errors.
+
+```bash
+authelia config validate [flags]
+```
+
+**Examples**
+
+```bash
+authelia config validate
+authelia config validate --config config.yml
+```
+
+**Exit behaviour**
+
+- If validation passes: prints `Configuration parsed and loaded successfully without errors.`
+- If warnings exist: lists each warning.
+- If errors exist: lists each error and exits with a non-zero code.
+
+<Note>
+  The legacy alias `authelia validate-config` is still accepted but hidden from help output.
+</Note>
+
+### authelia config template
+
+Render all configuration files through the configured filters and print the resulting YAML to stdout. Useful for debugging template or expand-env filter output before deploying.
+
+```bash
+authelia config template [flags]
+```
+
+**Example**
+
+```bash
+authelia config template --config.experimental.filters=template --config=config.yml
+```
+
+<Warning>
+  Run this command with the same environment variables and working directory as the running Authelia process to get an accurate preview.
+</Warning>
+
+---
+
+## authelia access-control check-policy
+
+Perform a dry-run check of the access control rules against a synthetic request. Useful for verifying ACL configuration without starting the server.
+
+```bash
+authelia access-control check-policy [flags]
+```
+
+**Examples**
+
+```bash
+authelia access-control check-policy --config config.yml --url https://example.com
+authelia access-control check-policy --config config.yml --url https://example.com --username john
+authelia access-control check-policy --config config.yml --url https://example.com --groups admin,public
+authelia access-control check-policy --config config.yml --url https://example.com --username john --method GET
+authelia access-control check-policy --config config.yml --url https://example.com --username john --method GET --verbose
+```
+
+**Flags**
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--url` | | The URL of the request to evaluate (required). |
+| `--method` | `GET` | The HTTP method of the request. |
+| `--username` | | The username of the subject to test against. |
+| `--groups` | | Comma-separated list of groups the subject belongs to. |
+| `--ip` | | The IP address of the subject. |
+| `--verbose` | `false` | Show all rules including skipped ones. |
+
+**Output legend**
+
+| Symbol | Meaning |
+|--------|---------|
+| `*` | The first fully matched rule — policy from this rule will be applied. |
+| `~` | Potential match — if the user authenticates they may match this rule. |
+| (blank) | Rule does not match. |
+| `hit` | This criterion matches the request. |
+| `miss` | This criterion does not match the request. |
+| `may` | This criterion potentially matches the request. |
+
+---
+
+## authelia crypto
+
+Subcommand group for cryptographic operations including random strings, password hashing, certificates, and key pairs.
+
+```bash
+authelia crypto [subcommand]
+```
+
+### authelia crypto rand
+
+Generate a cryptographically secure random string.
+
+```bash
+authelia crypto rand [flags] [file ...]
+```
+
+**Examples**
+
+```bash
+authelia crypto rand --length 80
+authelia crypto rand -n 80
+authelia crypto rand --charset alphanumeric
+authelia crypto rand --charset alphabetic
+authelia crypto rand --charset ascii
+authelia crypto rand --charset numeric
+authelia crypto rand --charset numeric-hex
+authelia crypto rand --characters 0123456789ABCDEF
+# Write unique random values to files instead of stdout
+authelia crypto rand directory/file1 directory/file2
+authelia crypto rand --file directory/file3,directory/file4
+```
+
+**Flags**
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--length` | `-n` | `72` | Number of characters to generate. |
+| `--charset` | `-x` | `alphanumeric` | Named charset to use: `ascii`, `alphanumeric`, `alphabetic`, `numeric`, `numeric-hex`, `rfc3986`. |
+| `--characters` | | | Explicit character set string to sample from (overrides `--charset`). |
+| `--file` | | | Comma-separated file paths to write unique random values to instead of printing. |
+| `--mode-files` | | `0600` | File permission mode for created files. |
+| `--mode-dirs` | | `0700` | Directory permission mode for created directories. |
+
+---
+
+### authelia crypto hash
+
+<AccordionGroup>
+  <Accordion title="authelia crypto hash generate">
+
+Generate password hash digests. Use a sub-algorithm command to control algorithm-specific options.
+
+```bash
+authelia crypto hash generate [flags]
+authelia crypto hash generate argon2 [flags]
+authelia crypto hash generate sha2crypt [flags]
+authelia crypto hash generate pbkdf2 [flags]
+authelia crypto hash generate bcrypt [flags]
+authelia crypto hash generate scrypt [flags]
+```
+
+**Common flags**
+
+| Flag | Description |
+|------|-------------|
+| `--password` | Password to hash. If omitted you will be prompted interactively. |
+| `--random` | Generate a random password and hash it. |
+| `--random.length` | Length of the generated random password. |
+| `--random.charset` | Charset for the generated random password. |
+| `--no-confirm` | Skip the interactive confirmation prompt. |
+
+**Algorithm-specific flags (argon2)**
+
+| Flag | Description |
+|------|-------------|
+| `--variant` | Argon2 variant: `argon2id`, `argon2i`, `argon2d`. |
+| `--iterations` | Number of iterations. |
+| `--memory` | Memory usage in KiB. |
+| `--parallelism` | Degree of parallelism. |
+| `--key-size` | Output key length in bytes. |
+| `--salt-size` | Salt length in bytes. |
+
+**Algorithm-specific flags (sha2crypt)**
+
+| Flag | Description |
+|------|-------------|
+| `--variant` | `sha256` or `sha512`. |
+| `--iterations` | Number of rounds. |
+| `--salt-size` | Salt length in bytes. |
+
+**Algorithm-specific flags (pbkdf2)**
+
+| Flag | Description |
+|------|-------------|
+| `--variant` | PBKDF2 variant / PRF: e.g. `sha1`, `sha224`, `sha256`, `sha384`, `sha512`. |
+| `--iterations` | Iteration count. |
+| `--key-size` | Key length in bytes. |
+| `--salt-size` | Salt length in bytes. |
+
+**Algorithm-specific flags (bcrypt)**
+
+| Flag | Description |
+|------|-------------|
+| `--variant` | `standard` or `sha256`. |
+| `--cost` | bcrypt cost factor. |
+
+**Algorithm-specific flags (scrypt)**
+
+| Flag | Description |
+|------|-------------|
+| `--iterations` | CPU/memory cost parameter (N). |
+| `--block-size` | Block size (r). |
+| `--parallelism` | Parallelism (p). |
+| `--key-size` | Key length in bytes. |
+| `--salt-size` | Salt length in bytes. |
+
+  </Accordion>
+
+  <Accordion title="authelia crypto hash validate">
+
+Validate a password against an existing hash digest.
+
+```bash
+authelia crypto hash validate [flags] -- <digest>
+```
+
+**Example**
+
+```bash
+authelia crypto hash validate --password 'p@ssw0rd' -- '$5$rounds=500000$WFjMpdCQxIkbNl0k$M0qZaZoK8Gwdh8Cw5diHgGfe5pE0iJvxcVG3.CVnQe.'
+```
+
+**Flags**
+
+| Flag | Description |
+|------|-------------|
+| `--password` | The password to verify against the digest. |
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### authelia crypto certificate
+
+Generate self-signed TLS certificates or certificate signing requests (CSRs).
+
+<Tabs>
+  <Tab title="RSA">
+
+**Generate self-signed certificate**
+
+```bash
+authelia crypto certificate rsa generate [flags]
+```
+
+**Generate CSR**
+
+```bash
+authelia crypto certificate rsa request [flags]
+```
+
+**Key flags**
+
+| Flag | Description |
+|------|-------------|
+| `--bits` | RSA key size in bits (e.g. `2048`, `4096`). |
+| `--common-name` | Certificate common name. |
+| `--organization` | Certificate organization. |
+| `--organizational-unit` | Organizational unit. |
+| `--country` | Country code. |
+| `--province` | Province / state. |
+| `--locality` | Locality / city. |
+| `--street-address` | Street address. |
+| `--postcode` | Postal code. |
+| `--sans` | Subject alternative names (comma-separated). |
+| `--not-before` | Certificate validity start (default: now). |
+| `--not-after` | Certificate validity end. |
+| `--duration` | Certificate validity duration (alternative to `--not-after`). |
+| `--ca` | Generate a CA certificate. |
+| `--path.ca` | Path to an existing CA certificate and key to sign with. |
+| `--legacy` | Also write a legacy PKCS#1-format private key alongside the PKCS#8 key. |
+| `--file.private-key` | Output path for the private key (default: `private.pem`). |
+| `--file.certificate` | Output path for the certificate (default: `public.crt`). |
+| `--file.csr` | Output path for the CSR (default: `request.csr`). |
+| `--directory` | Output directory. |
+
+  </Tab>
+  <Tab title="ECDSA">
+
+**Generate self-signed certificate**
+
+```bash
+authelia crypto certificate ecdsa generate [flags]
+```
+
+**Generate CSR**
+
+```bash
+authelia crypto certificate ecdsa request [flags]
+```
+
+**Key flags**
+
+| Flag | Description |
+|------|-------------|
+| `--curve` | ECDSA curve: `P224`, `P256`, `P384`, `P521`. |
+
+All common certificate flags from the RSA tab also apply.
+
+  </Tab>
+  <Tab title="Ed25519">
+
+**Generate self-signed certificate**
+
+```bash
+authelia crypto certificate ed25519 generate [flags]
+```
+
+**Generate CSR**
+
+```bash
+authelia crypto certificate ed25519 request [flags]
+```
+
+All common certificate flags from the RSA tab apply. Ed25519 does not support `--legacy` format.
+
+  </Tab>
+</Tabs>
+
+---
+
+### authelia crypto pair
+
+Generate asymmetric key pairs (no certificate) for use with signing and encryption configuration.
+
+<Tabs>
+  <Tab title="RSA">
+
+```bash
+authelia crypto pair rsa generate [flags]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--bits` | RSA key size in bits. |
+| `--directory` | Output directory. |
+| `--file.private-key` | Output path for the private key. |
+| `--file.public-key` | Output path for the public key. |
+| `--legacy` | Also write PKCS#1 format key alongside PKCS#8. |
+
+  </Tab>
+  <Tab title="ECDSA">
+
+```bash
+authelia crypto pair ecdsa generate [flags]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--curve` | ECDSA curve: `P224`, `P256`, `P384`, `P521`. |
+
+  </Tab>
+  <Tab title="Ed25519">
+
+```bash
+authelia crypto pair ed25519 generate [flags]
+```
+
+Ed25519 key pairs do not support `--legacy` format.
+
+  </Tab>
+</Tabs>
+
+---
+
+## authelia storage
+
+Subcommand group for directly administering the Authelia SQL database. These commands bypass the running server and operate directly on the database.
+
+```bash
+authelia storage [subcommand] [flags]
+```
+
+**Persistent database flags** (available to all `storage` subcommands)
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--encryption-key` | | Storage encryption key. |
+| `--sqlite.path` | | Path to a SQLite3 database file. |
+| `--mysql.address` | `tcp://127.0.0.1:3306` | MySQL server address. |
+| `--mysql.database` | `authelia` | MySQL database name. |
+| `--mysql.username` | `authelia` | MySQL username. |
+| `--mysql.password` | | MySQL password. |
+| `--postgres.address` | `tcp://127.0.0.1:5432` | PostgreSQL server address. |
+| `--postgres.database` | `authelia` | PostgreSQL database name. |
+| `--postgres.schema` | `public` | PostgreSQL schema name. |
+| `--postgres.username` | `authelia` | PostgreSQL username. |
+| `--postgres.password` | | PostgreSQL password. |
+
+---
+
+### authelia storage schema-info
+
+Display advanced information about the storage schema version, useful for diagnostics.
+
+```bash
+authelia storage schema-info [flags]
+```
+
+**Examples**
+
+```bash
+authelia storage schema-info
+authelia storage schema-info --config config.yml
+authelia storage schema-info --encryption-key b3453fde-ecc2-4a1f-9422-2707ddbed495 \
+  --postgres.address tcp://postgres:5432 --postgres.password autheliapw
+```
+
+---
+
+### authelia storage migrate
+
+Run schema migrations up or down.
+
+<AccordionGroup>
+  <Accordion title="authelia storage migrate up">
+
+Migrate the schema to the latest version (or a specific target).
+
+```bash
+authelia storage migrate up [flags]
+```
+
+```bash
+authelia storage migrate up
+authelia storage migrate up --config config.yml
+authelia storage migrate up --target 20 --config config.yml
+```
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--target` | `-t` | `0` (latest) | Schema version to migrate up to. |
+
+  </Accordion>
+
+  <Accordion title="authelia storage migrate down">
+
+Migrate the schema to an earlier version.
+
+```bash
+authelia storage migrate down [flags]
+```
+
+```bash
+authelia storage migrate down --target 20
+authelia storage migrate down --target 20 --config config.yml
+```
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--target` | `-t` | | Target schema version (required). |
+| `--destroy-data` | | `false` | Confirms you accept data loss from this migration. |
+
+  </Accordion>
+
+  <Accordion title="authelia storage migrate list-up / list-down / history">
+
+```bash
+# List migrations available to apply
+authelia storage migrate list-up
+
+# List migrations available to roll back
+authelia storage migrate list-down
+
+# Show migration history
+authelia storage migrate history
+```
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### authelia storage user totp
+
+Manage TOTP second-factor configurations stored in the database.
+
+<AccordionGroup>
+  <Accordion title="generate">
+
+Generate a new TOTP configuration for a user, replacing an existing one if present.
+
+```bash
+authelia storage user totp generate <username> [flags]
+```
+
+```bash
+authelia storage user totp generate john
+authelia storage user totp generate john --period 90
+authelia storage user totp generate john --digits 8
+authelia storage user totp generate john --algorithm SHA512
+authelia storage user totp generate john --algorithm SHA512 --config config.yml --path john.png
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--secret` | | Base32-encoded shared secret (no padding). Only use when restoring. |
+| `--secret-size` | | Secret size in bytes. |
+| `--period` | `30` | Token rotation period in seconds. |
+| `--digits` | `6` | Number of digits in the OTP. |
+| `--algorithm` | `SHA1` | HMAC algorithm: `SHA1`, `SHA256`, `SHA512`. |
+| `--issuer` | `Authelia` | Issuer label shown in authenticator apps. |
+| `--force` | `-f` | Overwrite an existing configuration. |
+| `--path` | `-p` | File path to export a QR code PNG. |
+
+  </Accordion>
+
+  <Accordion title="delete">
+
+```bash
+authelia storage user totp delete <username>
+```
+
+  </Accordion>
+
+  <Accordion title="export / import">
+
+```bash
+# Export all TOTP configs to YAML (default: authelia.export.totp.yml)
+authelia storage user totp export [--file export.yml]
+
+# Export as CSV
+authelia storage user totp export csv [--file users.csv]
+
+# Export as TOTP URIs (otpauth://)
+authelia storage user totp export uri
+
+# Export as QR code PNG images
+authelia storage user totp export png [--directory /path/to/dir]
+
+# Import from a YAML file
+authelia storage user totp import <filename>
+```
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### authelia storage user webauthn
+
+Manage WebAuthn (FIDO2) credentials stored in the database.
+
+<AccordionGroup>
+  <Accordion title="list">
+
+```bash
+# List all WebAuthn credentials
+authelia storage user webauthn list
+
+# List credentials for a specific user
+authelia storage user webauthn list john
+```
+
+  </Accordion>
+
+  <Accordion title="delete">
+
+```bash
+# Delete all credentials for a user
+authelia storage user webauthn delete john --all
+
+# Delete by description
+authelia storage user webauthn delete john --description Primary
+
+# Delete by key ID
+authelia storage user webauthn delete --kid abc123
+```
+
+| Flag | Description |
+|------|-------------|
+| `--all` | Delete all WebAuthn credentials for the user. |
+| `--description` | Delete the credential matching this description. |
+| `--kid` | Delete the credential with this key ID. |
+
+  </Accordion>
+
+  <Accordion title="export / import / verify">
+
+```bash
+# Export to YAML (default: authelia.export.webauthn.yml)
+authelia storage user webauthn export [--file export.yml]
+
+# Import from a YAML file
+authelia storage user webauthn import <filename>
+
+# Verify all registered credentials
+authelia storage user webauthn verify
+```
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### authelia storage user identifiers
+
+Manage the opaque user identifiers used for OpenID Connect subject claims.
+
+<AccordionGroup>
+  <Accordion title="export / import">
+
+```bash
+# Export (default: authelia.export.opaque-identifiers.yml)
+authelia storage user identifiers export [--file export.yml]
+
+# Import
+authelia storage user identifiers import <filename>
+```
+
+  </Accordion>
+
+  <Accordion title="generate">
+
+Generate opaque identifiers in bulk for one or more users, services, and sector identifiers.
+
+```bash
+authelia storage user identifiers generate [flags]
+```
+
+```bash
+authelia storage user identifiers generate --users john,mary
+authelia storage user identifiers generate --users john,mary --services openid
+authelia storage user identifiers generate --users john,mary --services openid \
+  --sectors=",example.com,test.com"
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--users` | | Comma-separated list of usernames. |
+| `--services` | `openid` | Comma-separated list of services. Currently only `openid` is valid. |
+| `--sectors` | `""` | Comma-separated list of sector identifiers. |
+
+  </Accordion>
+
+  <Accordion title="add">
+
+Manually add a single opaque identifier for a user.
+
+```bash
+authelia storage user identifiers add <username> [flags]
+```
+
+```bash
+authelia storage user identifiers add john \
+  --identifier f0919359-9d15-4e15-bcba-83b41620a073
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--identifier` | | UUID v4 to use. A random one is generated if not provided. |
+| `--service` | `openid` | The service to associate the identifier with. |
+| `--sector` | `""` | The sector identifier (usually left blank). |
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### authelia storage bans
+
+Manage user and IP bans in the regulation system.
+
+<Tabs>
+  <Tab title="User bans">
+
+```bash
+# List active user bans
+authelia storage bans user list
+
+# Add a user ban
+authelia storage bans user add <username> [flags]
+
+# Revoke a user ban
+authelia storage bans user revoke [username] [flags]
+```
+
+**Ban add flags**
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--duration` | `-d` | `1 day` | Ban duration (e.g. `2h`, `7 days`). |
+| `--permanent` | `-p` | `false` | Create a permanent ban. Cannot be used with `--duration`. |
+| `--reason` | `-r` | | Optional reason string. |
+
+**Ban revoke flags**
+
+| Flag | Short | Description |
+|------|-------|-------------|
+| `--id` | `-i` | Revoke by ban ID instead of username. |
+
+  </Tab>
+  <Tab title="IP bans">
+
+```bash
+# List active IP bans
+authelia storage bans ip list
+
+# Add an IP ban
+authelia storage bans ip add <ip> [flags]
+
+# Revoke an IP ban
+authelia storage bans ip revoke [ip] [flags]
+```
+
+Same flags as user bans above.
+
+  </Tab>
+</Tabs>
+
+---
+
+### authelia storage encryption
+
+Manage the encryption key used to protect sensitive data in the database.
+
+<AccordionGroup>
+  <Accordion title="authelia storage encryption check">
+
+Verify that the current encryption key correctly decrypts the stored data.
+
+```bash
+authelia storage encryption check [flags]
+```
+
+```bash
+authelia storage encryption check
+authelia storage encryption check --verbose
+authelia storage encryption check --verbose --config config.yml
+authelia storage encryption check --verbose \
+  --encryption-key b3453fde-ecc2-4a1f-9422-2707ddbed495 \
+  --postgres.address tcp://postgres:5432 --postgres.password autheliapw
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--verbose` | `false` | Check every individual encrypted row rather than a sample. |
+
+  </Accordion>
+
+  <Accordion title="authelia storage encryption change-key">
+
+Re-encrypt all database data with a new key.
+
+```bash
+authelia storage encryption change-key [flags]
+```
+
+```bash
+authelia storage encryption change-key \
+  --config config.yml \
+  --new-encryption-key 0e95cb49-5804-4ad9-be82-bb04a9ddecd8
+```
+
+| Flag | Description |
+|------|-------------|
+| `--new-encryption-key` | The new encryption key to use. |
+
+<Warning>
+  This operation re-encrypts all sensitive rows in the database. Ensure a backup exists before proceeding.
+</Warning>
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### authelia storage cache mds3
+
+Manage the WebAuthn MDS3 (FIDO Alliance Metadata Service) cache.
+
+```bash
+# Check cache status
+authelia storage cache mds3 status
+
+# Refresh cache from the FIDO Alliance servers
+authelia storage cache mds3 update [--force] [--path /path/to/local.blob]
+
+# Dump cache to a file
+authelia storage cache mds3 dump [--path data.mds3]
+
+# Delete the cached data
+authelia storage cache mds3 delete
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--force` | `-f` | Force update even if the cache has not expired. |
+| `--path` | | For `update`: read from a local file instead of fetching remotely. For `dump`: output file path (default `data.mds3`). |

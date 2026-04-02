@@ -1,0 +1,382 @@
+---
+title: "Access Control Rules"
+description: "Configure fine-grained access control rules by domain, path, user, and group"
+---
+
+Each entry under `access_control.rules` is an access control rule. A rule matches a request when **every criterion specified in that rule** matches simultaneously. Criteria that are omitted from a rule always match — they impose no restriction.
+
+<Warning>
+  Rules are evaluated **top-to-bottom**. The first rule that fully matches a request is applied; all subsequent rules are ignored for that request. Place more-specific rules above broader ones, and review your entire list in order to reason about which rule applies to any given scenario.
+</Warning>
+
+## Rule structure
+
+```yaml
+access_control:
+  default_policy: 'deny'
+  rules:
+    - domain: 'example.com'           # required (or domain_regex)
+      domain_regex: '^.*\.example\.com$'
+      resources:
+        - '^/api.*'
+      methods:
+        - 'GET'
+        - 'HEAD'
+      networks:
+        - 'internal'
+        - '10.0.0.1'
+      subject:
+        - 'user:john'
+        - ['group:admin', 'group:app-name']
+      policy: 'two_factor'            # required
+```
+
+---
+
+## domain
+
+**Type:** string or list of strings — **required** (unless `domain_regex` is provided)
+
+Matches the hostname of the incoming request. When a list is supplied the rule matches if **any** domain in the list matches.
+
+Supported wildcard prefixes:
+
+- `*.` — matches any subdomain. For example, `*.example.com` matches `app.example.com` and `api.example.com`. The value **must** be quoted.
+- `{user}.` — dynamically matches the authenticated username. **Deprecated** — use `domain_regex` with `(?P<User>...)` instead.
+- `{group}.` — dynamically matches any group the authenticated user belongs to. **Deprecated** — use `domain_regex` with `(?P<Group>...)` instead.
+
+<Tabs>
+  <Tab title="Single domain">
+    ```yaml
+    access_control:
+      rules:
+        - domain: 'app.example.com'
+          policy: 'one_factor'
+    ```
+  </Tab>
+  <Tab title="Wildcard subdomain">
+    ```yaml
+    access_control:
+      rules:
+        - domain: '*.example.com'
+          policy: 'two_factor'
+    ```
+  </Tab>
+  <Tab title="Multiple domains">
+    ```yaml
+    access_control:
+      rules:
+        - domain:
+            - 'apple.example.com'
+            - 'banana.example.com'
+          policy: 'one_factor'
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## domain_regex
+
+**Type:** string or list of strings — **required** (unless `domain` is provided)
+
+Matches the hostname using a Go regular expression. When both `domain` and `domain_regex` are present in the same rule, the rule matches when **either** criterion matches.
+
+Supports named capture groups that are compared against the authenticated user's identity:
+
+| Group name | Compared against | Match type |
+|------------|-----------------|------------|
+| `(?P<User>...)` | authenticated username | exact equality |
+| `(?P<Group>...)` | user's group memberships | membership (any) |
+
+Group matching is case-insensitive. It is not recommended to use these groups with usernames or group names that contain non-alphanumeric characters.
+
+<Note>
+  A rule that uses `domain_regex` with a named capture group (`User` or `Group`) **cannot** use the `bypass` policy, because evaluating the capture group requires knowing who the user is. See [Subject criteria requires authentication](#subject-criteria-requires-authentication).
+</Note>
+
+<CodeGroup>
+```yaml Per-user subdomains
+access_control:
+  rules:
+    # Matches user-john.example.com for the user 'john'
+    - domain_regex: '^user-(?P<User>\w+)\.example\.com$'
+      policy: 'one_factor'
+```
+
+```yaml Per-group subdomains
+access_control:
+  rules:
+    # Matches group-admins.example.com if the user is in the 'admins' group
+    - domain_regex: '^group-(?P<Group>\w+)\.example\.com$'
+      policy: 'two_factor'
+```
+
+```yaml Combined static and regex
+access_control:
+  rules:
+    # Matches protected.example.com, img-private.example.com, or data-private.example.com
+    - domain: 'protected.example.com'
+      domain_regex: '^(img|data)-private\.example\.com$'
+      policy: 'one_factor'
+```
+</CodeGroup>
+
+---
+
+## resources
+
+**Type:** list of strings (regular expressions) — optional
+
+Matches the **path and query string** of the request URL. The rule criterion is satisfied if **any** expression in the list matches. Expressions are Go regular expressions.
+
+Enclose patterns in single quotes to avoid YAML escaping issues.
+
+```yaml
+access_control:
+  rules:
+    # Bypass API endpoints on app.example.com
+    - domain: 'app.example.com'
+      policy: 'bypass'
+      resources:
+        - '^/api([/?].*)?$'
+
+    # Restrict access to admin paths
+    - domain: 'app.example.com'
+      policy: 'two_factor'
+      resources:
+        - '^/admin(/.*)?$'
+        - '^/settings(/.*)?$'
+```
+
+<Tip>
+  Use [regex101.com](https://regex101.com/) with the **Golang** flavour selected to build and test resource patterns before deploying them.
+</Tip>
+
+---
+
+## methods
+
+**Type:** list of strings — optional
+
+Matches the HTTP method of the request. The criterion is satisfied when the request method matches **any** value in the list.
+
+Valid methods (from RFC 7231, RFC 5789, and RFC 4918):
+
+| RFC | Methods |
+|-----|---------|
+| RFC 7231 | `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `CONNECT`, `OPTIONS`, `TRACE` |
+| RFC 5789 | `PATCH` |
+| RFC 4918 (WebDAV) | `PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK` |
+
+A common use case is to bypass `OPTIONS` requests to support CORS preflight without requiring authentication:
+
+```yaml
+access_control:
+  rules:
+    - domain: '*.example.com'
+      policy: 'bypass'
+      methods:
+        - 'OPTIONS'
+```
+
+<Note>
+  Authelia cannot preserve request body data when redirecting a user to authenticate. Avoid using `methods` to split GET and POST for the same resource — the user will lose form data. Restrict `methods` usage to cases where it meaningfully increases security or is required for CORS.
+</Note>
+
+---
+
+## networks
+
+**Type:** list of strings — optional
+
+Matches the **source IP address** of the request. Authelia checks the first address in the `X-Forwarded-For` header, falling back to the TCP source address. Configure your reverse proxy to set this header correctly.
+
+Each list entry can be:
+- An IPv4 or IPv6 address: `10.0.0.1`
+- A CIDR range: `192.168.1.0/24`
+- A named network group defined under `definitions.network`
+
+### Named network groups
+
+Define reusable network groups once and reference them by name across multiple rules:
+
+```yaml
+definitions:
+  network:
+    internal:
+      - '10.0.0.0/8'
+      - '172.16.0.0/12'
+      - '192.168.0.0/16'
+    vpn: '10.9.0.0/16'
+
+access_control:
+  default_policy: 'two_factor'
+  rules:
+    # Internal and VPN clients only need one factor
+    - domain: 'secure.example.com'
+      policy: 'one_factor'
+      networks:
+        - 'internal'
+        - 'vpn'
+        - '112.134.145.167/32'
+```
+
+---
+
+## subject
+
+**Type:** string, or list of strings/lists — optional
+
+Matches the **authenticated identity** of the user making the request. Subject values use one of three prefixes:
+
+| Prefix | Matches |
+|--------|---------|
+| `user:username` | A specific user by username |
+| `group:groupname` | Any user who is a member of the named group |
+| `oauth2:client:client_id` | A request authorized via a token issued by the specified OAuth 2.0 `client_credentials` client |
+
+### AND / OR logic
+
+The `subject` field uses a two-level list structure to express both AND and OR logic:
+
+- **OR** — separate entries at the top level of the list. The rule matches if **any** top-level entry matches.
+- **AND** — multiple values inside a single nested list `[...]`. All values in that nested list must match simultaneously.
+
+```yaml
+access_control:
+  rules:
+    - domain: 'example.com'
+      policy: 'two_factor'
+      subject:
+        # OR logic between these three entries:
+        - 'user:john'                         # matches user john
+        - ['group:admin', 'group:app-name']   # matches users in BOTH admin AND app-name groups
+        - 'group:super-admin'                 # matches any user in super-admin group
+```
+
+This rule matches a request from `john`, OR from someone in both `admin` and `app-name` groups, OR from someone in `super-admin`.
+
+<Warning>
+  The `subject` criterion **cannot** be used with the `bypass` policy. Determining a user's identity requires at least one-factor authentication. If a rule has `subject` criteria and all other criteria match an unauthenticated request, Authelia will prompt the user to authenticate before re-evaluating the rule.
+</Warning>
+
+---
+
+## policy
+
+**Type:** string — **required**
+
+The action to take when all criteria in the rule match. See [Access Control — Policies](/access-control/overview#policies) for full descriptions.
+
+| Value | Behaviour |
+|-------|-----------|
+| `bypass` | Allow without any authentication |
+| `one_factor` | Require username and password |
+| `two_factor` | Require password + second factor |
+| `deny` | Block the request |
+
+---
+
+## Subject criteria requires authentication
+
+Rules that reference user identity cannot use the `bypass` policy. The criteria affected are:
+
+- The `subject` criterion itself.
+- `domain_regex` patterns that include `(?P<User>...)` or `(?P<Group>...)` named capture groups.
+
+If such a rule is the first match for an unauthenticated request, Authelia forwards the user to the login portal immediately so identity can be established before re-evaluating the rule.
+
+If you need a `bypass` rule and a subject-restricted rule for the same domain, place the `bypass` rule **first**:
+
+```yaml
+access_control:
+  rules:
+    # bypass must come first — subject rules cannot bypass
+    - domain: 'app.example.com'
+      policy: 'bypass'
+      resources:
+        - '^/public(/.*)?$'
+    - domain: 'app.example.com'
+      policy: 'two_factor'
+      subject: 'group:employees'
+```
+
+---
+
+## Comprehensive example
+
+The following example shows multiple rules covering common scenarios: a fully public site, CORS preflight bypass, network-based relaxation, admin access, and per-user path restrictions.
+
+```yaml
+definitions:
+  network:
+    internal:
+      - '10.10.0.0/16'
+      - '192.168.2.0/24'
+    vpn: '10.9.0.0/16'
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    # 1. Public marketing site — no authentication
+    - domain: 'public.example.com'
+      policy: 'bypass'
+
+    # 2. CORS preflight — bypass OPTIONS on all subdomains
+    - domain: '*.example.com'
+      policy: 'bypass'
+      methods:
+        - 'OPTIONS'
+
+    # 3. Internal app — one factor from trusted networks, two from everywhere else
+    - domain: 'intranet.example.com'
+      policy: 'one_factor'
+      networks:
+        - 'internal'
+        - 'vpn'
+
+    - domain: 'intranet.example.com'
+      policy: 'two_factor'
+
+    # 4. Admin portal — two factor, admins group only
+    - domain: 'admin.example.com'
+      subject: 'group:admins'
+      policy: 'two_factor'
+
+    # 5. Dev environment — restrict /groups/dev path to the dev group
+    - domain: 'dev.example.com'
+      resources:
+        - '^/groups/dev/.*$'
+      subject: 'group:dev'
+      policy: 'two_factor'
+
+    # 6. Per-user paths — user john or (group:dev AND group:leads) can access john's area
+    - domain: 'dev.example.com'
+      resources:
+        - '^/users/john/.*$'
+      subject:
+        - 'user:john'
+        - ['group:dev', 'group:leads']
+      policy: 'two_factor'
+
+    # 7. Per-user subdomain via regex — each user can access their own subdomain
+    - domain_regex: '^user-(?P<User>\w+)\.example\.com$'
+      policy: 'one_factor'
+```
+
+<Tip>
+  Use `authelia access-control check-policy` to verify that your rules produce the expected result for any combination of user, URL, method, and source IP — without going through a browser:
+
+  ```bash
+  authelia access-control check-policy \
+    --config /etc/authelia/configuration.yml \
+    --url https://admin.example.com/ \
+    --username alice \
+    --groups admins \
+    --method GET \
+    --ip 203.0.113.42
+  ```
+
+  The output shows which rule matched and the resulting policy level, making rule ordering issues easy to diagnose.
+</Tip>

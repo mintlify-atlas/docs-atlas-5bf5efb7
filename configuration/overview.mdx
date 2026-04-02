@@ -1,0 +1,180 @@
+---
+title: "Configuration Overview"
+description: "How to configure Authelia with YAML files and environment variables"
+---
+
+Authelia is configured via a YAML file, environment variables, and secret files. This page covers how to load and manage your configuration.
+
+## Config file location
+
+By default, Authelia looks for its configuration at `/config/configuration.yml` (when using Docker). You can override the location with the `--config` flag or the `X_AUTHELIA_CONFIG` environment variable.
+
+```bash
+authelia --config /etc/authelia/configuration.yml
+```
+
+## Multiple config files and directory support
+
+You can pass multiple config files or an entire directory. Authelia merges them in order:
+
+```bash
+authelia --config /config/configuration.yml --config /config/configuration.oidc.yml
+authelia --config /config/
+```
+
+<Note>
+When loading a directory, files are merged in lexicographic order. Later files take precedence over earlier ones for conflicting keys.
+</Note>
+
+## Environment variable overrides
+
+Every configuration key maps to a corresponding `AUTHELIA_*` environment variable. Nested keys are joined with underscores and uppercased.
+
+| Config key | Environment variable |
+|---|---|
+| `server.address` | `AUTHELIA_SERVER_ADDRESS` |
+| `log.level` | `AUTHELIA_LOG_LEVEL` |
+| `session.secret` | `AUTHELIA_SESSION_SECRET` |
+| `storage.encryption_key` | `AUTHELIA_STORAGE_ENCRYPTION_KEY` |
+
+```bash
+export AUTHELIA_SERVER_ADDRESS=tcp://:9091/
+export AUTHELIA_LOG_LEVEL=debug
+```
+
+## Secret files
+
+For sensitive values — any key ending in `key`, `secret`, `password`, or `token` — you can point to a file path instead of embedding the value directly. Authelia reads the value from the file at startup.
+
+```bash
+# Set an env var pointing to a file containing the secret value
+AUTHELIA_SESSION_SECRET_FILE=/run/secrets/authelia_session_secret
+AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE=/run/secrets/authelia_encryption_key
+AUTHELIA_STORAGE_MYSQL_PASSWORD_FILE=/run/secrets/authelia_mysql_password
+```
+
+<Tip>
+Secret files work well with Docker Swarm secrets and Kubernetes Secrets mounted as files, keeping sensitive values out of your config file and environment.
+</Tip>
+
+## Config file template filtering
+
+Authelia supports two experimental template filters for the configuration file, enabled via the `--config.experimental.filters` flag.
+
+<Tabs>
+  <Tab title="Go template">
+    Renders the config file as a Go template before parsing. Supports `{{ .Env.VAR_NAME }}` syntax and all standard Go template functions.
+
+    ```bash
+    authelia --config /config/configuration.yml --config.experimental.filters=template
+    ```
+
+    ```yaml
+    session:
+      secret: '{{ env "SESSION_SECRET" }}'
+    ```
+  </Tab>
+  <Tab title="expand-env">
+    Expands `$VAR` and `${VAR}` shell-style variable references in the config file.
+
+    ```bash
+    authelia --config /config/configuration.yml --config.experimental.filters=expand-env
+    ```
+
+    ```yaml
+    session:
+      secret: '$SESSION_SECRET'
+    ```
+  </Tab>
+</Tabs>
+
+## Validate configuration
+
+Use the built-in CLI command to validate your configuration file before starting Authelia:
+
+```bash
+authelia config validate
+authelia config validate --config /etc/authelia/configuration.yml
+```
+
+This checks for syntax errors and invalid values without starting the server.
+
+## Top-level configuration sections
+
+<AccordionGroup>
+  <Accordion title="server">
+    Configures the listening address, port, TLS, buffer sizes, timeouts, and authorization endpoints.
+  </Accordion>
+  <Accordion title="log">
+    Sets the log level (`info`, `debug`, `trace`), format (`json`, `text`), and optional file path.
+  </Accordion>
+  <Accordion title="totp">
+    Parameters for TOTP (Time-based One-Time Password) generation: issuer, algorithm, digits, period, and skew.
+  </Accordion>
+  <Accordion title="webauthn">
+    WebAuthn / passkey configuration: display name, attestation conveyance, timeout, filtering, and metadata validation.
+  </Accordion>
+  <Accordion title="authentication_backend">
+    The user directory backend. Choose either `ldap` (recommended for production) or `file` (for development).
+  </Accordion>
+  <Accordion title="access_control">
+    Rules that define which users or groups can access which domains and resources, and at what authentication level.
+  </Accordion>
+  <Accordion title="session">
+    Cookie settings, expiration, inactivity timeout, and the session storage backend (memory or Redis).
+  </Accordion>
+  <Accordion title="storage">
+    The database backend for storing TOTP configs, WebAuthn credentials, OIDC tokens, and more. Choose `local` (SQLite), `mysql`, or `postgres`.
+  </Accordion>
+  <Accordion title="notifier">
+    How Authelia sends email notifications for password resets and elevated session OTPs. Choose `filesystem` (dev only) or `smtp`.
+  </Accordion>
+  <Accordion title="identity_providers">
+    OpenID Connect provider configuration for acting as an OIDC identity provider to other applications.
+  </Accordion>
+</AccordionGroup>
+
+## Minimal working configuration
+
+The following is the smallest viable configuration to start Authelia. It uses SQLite for storage, a file-based user database, and the filesystem notifier.
+
+<Warning>
+This configuration is suitable for development and testing only. Do not use it in production — replace the notifier, storage, and authentication backend with production-grade options.
+</Warning>
+
+```yaml
+---
+identity_validation:
+  reset_password:
+    jwt_secret: 'a_very_important_secret_change_me'
+
+authentication_backend:
+  file:
+    path: '/config/users_database.yml'
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    - domain: 'auth.example.com'
+      policy: 'bypass'
+    - domain: '*.example.com'
+      policy: 'two_factor'
+
+session:
+  secret: 'insecure_session_secret_change_me'
+  cookies:
+    - name: 'authelia_session'
+      domain: 'example.com'
+      authelia_url: 'https://auth.example.com'
+      expiration: '1 hour'
+      inactivity: '5 minutes'
+
+storage:
+  encryption_key: 'you_must_generate_a_random_string_of_more_than_twenty_chars'
+  local:
+    path: '/config/db.sqlite3'
+
+notifier:
+  filesystem:
+    filename: '/config/notification.txt'
+```

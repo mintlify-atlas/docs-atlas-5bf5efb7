@@ -1,0 +1,110 @@
+{
+  "projectType": "saas",
+  "projectName": "Authelia",
+  "projectDescription": "An open-source authentication and authorization server providing Single Sign-On (SSO) and Multi-Factor Authentication (MFA) for web applications via a reverse proxy companion.",
+  "theme": "aspen",
+  "primaryColor": "#394ca8",
+  "lightColor": "#14345a",
+  "darkColor": "#f09d43",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "deployment"
+            ]
+          },
+          {
+            "group": "Authentication",
+            "pages": [
+              "authentication/first-factor",
+              "authentication/second-factor",
+              "authentication/passkeys"
+            ]
+          },
+          {
+            "group": "Access Control",
+            "pages": [
+              "access-control/overview",
+              "access-control/rules"
+            ]
+          },
+          {
+            "group": "Identity Provider",
+            "pages": [
+              "identity-provider/openid-connect",
+              "identity-provider/clients"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/overview",
+              "configuration/storage",
+              "configuration/session",
+              "configuration/notifications"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "Integrations",
+            "pages": [
+              "integrations/traefik",
+              "integrations/nginx",
+              "integrations/kubernetes"
+            ]
+          },
+          {
+            "group": "CLI & API",
+            "pages": [
+              "reference/cli",
+              "reference/api"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Single Sign-On (SSO) via reverse proxy ForwardAuth/AuthRequest/ExtAuthz",
+    "Multi-Factor Authentication: TOTP, WebAuthn/FIDO2, Passkeys, Duo Push",
+    "OpenID Connect 1.0 certified Identity Provider (OAuth 2.0)",
+    "Fine-grained access control policies with domain, path, method, and user/group matching",
+    "LDAP and Active Directory integration for user authentication",
+    "High-availability deployment with Redis session storage and PostgreSQL/MySQL",
+    "Brute-force protection and user/IP ban management",
+    "Docker, Kubernetes/Helm, bare metal, and .deb package deployment options"
+  ],
+  "publicApiSurface": [
+    "GET /api/health — Health check",
+    "GET /api/state — Current user auth level",
+    "POST /api/firstfactor — Username/password login",
+    "GET/POST /api/firstfactor/passkey — Passkey (WebAuthn) first-factor login",
+    "GET/HEAD /api/authz/forward-auth — Proxy ForwardAuth authorization",
+    "*/api/authz/auth-request — Proxy AuthRequest authorization",
+    "*/api/authz/ext-authz — Envoy ExtAuthz authorization",
+    "POST /api/secondfactor/totp — TOTP authentication",
+    "GET/POST /api/secondfactor/webauthn — WebAuthn authentication",
+    "GET /.well-known/openid-configuration — OIDC Discovery",
+    "GET /api/oidc/authorization — OAuth 2.0 Authorization endpoint",
+    "POST /api/oidc/token — OAuth 2.0 Token endpoint",
+    "GET/POST /api/oidc/userinfo — OpenID Connect UserInfo",
+    "POST /api/oidc/introspection — Token introspection",
+    "POST /api/oidc/revocation — Token revocation",
+    "POST /api/oidc/par — Pushed Authorization Request",
+    "authelia — Run the server",
+    "authelia access-control check-policy — Dry-run ACL rule evaluation",
+    "authelia config validate — Validate configuration",
+    "authelia crypto — Generate keys, hashes, and certificates",
+    "authelia storage — Manage database, bans, TOTP, WebAuthn credentials"
+  ]
+}

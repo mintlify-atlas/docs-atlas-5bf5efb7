@@ -1,0 +1,439 @@
+---
+title: "OIDC Client Registration"
+description: "Register and configure OAuth 2.0 / OIDC clients in Authelia"
+---
+
+## Overview
+
+Every application that delegates authentication to Authelia must be registered as a client under `identity_providers.oidc.clients` in your `configuration.yml`. Each entry defines the OAuth 2.0 / OpenID Connect parameters for a single application.
+
+<Note>
+  At least one registered client is required before the OIDC provider serves any tokens. Authelia will not issue tokens to unregistered clients.
+</Note>
+
+---
+
+## Register your first client
+
+<Steps>
+  <Step title="Generate a client secret">
+    Confidential clients (web servers, back-end services) must authenticate using a hashed secret. Authelia never stores the plaintext value — only its digest.
+
+    ```bash
+    authelia crypto hash generate pbkdf2 --variant sha512
+    ```
+
+    The command prints a digest and the plaintext. Store the plaintext in your application and copy the digest into `client_secret`.
+
+    <Tip>
+      Store the plaintext secret in your application's environment variables or a secret manager. You cannot recover it from the digest later.
+    </Tip>
+  </Step>
+
+  <Step title="Add the client to configuration.yml">
+    Open your `configuration.yml` and add the client under `identity_providers.oidc.clients`:
+
+    ```yaml
+    identity_providers:
+      oidc:
+        clients:
+          - client_id: 'myapp'
+            client_name: 'My Application'
+            client_secret: '$pbkdf2-sha512$310000$c8p78n7pUMln0jzvd4aK4Q$JNRBzwAo0ek5qKn50cFzzvE9RXV88h1wJn5KGiHrD0YKtZaR/nCb2CJPOsKaPK0hjf.9yHxzQGZziziccp6Yng'
+            public: false
+            redirect_uris:
+              - 'https://app.example.com/oauth2/callback'
+            scopes:
+              - 'openid'
+              - 'profile'
+              - 'email'
+            grant_types:
+              - 'authorization_code'
+            response_types:
+              - 'code'
+            authorization_policy: 'two_factor'
+            consent_mode: 'explicit'
+            require_pkce: true
+            pkce_challenge_method: 'S256'
+    ```
+  </Step>
+
+  <Step title="Reload Authelia">
+    Restart or send a `SIGHUP` to Authelia to apply the new configuration. Changes to the `clients` list are not hot-reloaded automatically.
+
+    ```bash
+    # Docker
+    docker restart authelia
+
+    # systemd
+    systemctl reload authelia
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Key client fields
+
+<AccordionGroup>
+  <Accordion title="client_id">
+    **Required.** The unique identifier for the client. This is the value applications send as the `client_id` parameter in authorization and token requests.
+
+    ```yaml
+    client_id: 'myapp'
+    ```
+
+    The value is case-sensitive and must be unique across all registered clients.
+  </Accordion>
+
+  <Accordion title="client_name">
+    The human-readable name displayed on the consent screen. Defaults to the value of `client_id` when not set.
+
+    ```yaml
+    client_name: 'My Application'
+    ```
+  </Accordion>
+
+  <Accordion title="client_secret">
+    The hashed secret for confidential clients. The digest shown in the template is the hash of the plaintext `insecure_secret`.
+
+    ```yaml
+    # Digest of 'insecure_secret' — replace with your own generated value
+    client_secret: '$pbkdf2-sha512$310000$c8p78n7pUMln0jzvd4aK4Q$JNRBzwAo0ek5qKn50cFzzvE9RXV88h1wJn5KGiHrD0YKtZaR/nCb2CJPOsKaPK0hjf.9yHxzQGZziziccp6Yng'
+    ```
+
+    <Warning>
+      Never store or log the plaintext secret. The value in `configuration.yml` must always be the hashed digest. Generate a new hash with `authelia crypto hash generate pbkdf2 --variant sha512`.
+    </Warning>
+
+    Public clients (`public: true`) must omit `client_secret`.
+  </Accordion>
+
+  <Accordion title="public">
+    Set to `true` for clients that cannot securely hold a secret, such as single-page applications and native mobile apps. Public clients authenticate without a secret and must use PKCE.
+
+    ```yaml
+    public: false   # default — confidential client
+    # public: true  # for SPAs and native apps
+    ```
+
+    When `public: true`, Authelia defaults `token_endpoint_auth_method` to `none` and enforces PKCE regardless of the provider-level `enforce_pkce` setting.
+  </Accordion>
+
+  <Accordion title="redirect_uris">
+    **Required.** A list of allowed callback URIs. Authelia rejects any authorization request whose `redirect_uri` is not present in this list. Values are case-sensitive.
+
+    ```yaml
+    redirect_uris:
+      - 'https://app.example.com/oauth2/callback'
+      - 'https://app.example.com/auth/callback'
+    ```
+
+    <Warning>
+      Only use `http://` redirect URIs for `localhost` during development. All production URIs must use `https://`.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="scopes">
+    The list of OAuth 2.0 scopes this client is permitted to request. Requests for scopes not listed here are rejected.
+
+    ```yaml
+    scopes:
+      - 'openid'    # required for OIDC — returns sub, iss, aud, exp, iat
+      - 'profile'   # name, preferred_username, etc.
+      - 'email'     # email, email_verified
+      - 'groups'    # Authelia extension — user's groups
+    ```
+
+    Include `offline_access` to allow the client to receive refresh tokens.
+  </Accordion>
+
+  <Accordion title="grant_types">
+    The OAuth 2.0 grant types the client may use. Defaults to `authorization_code` when not specified.
+
+    ```yaml
+    grant_types:
+      - 'authorization_code'   # interactive user login
+      # - 'refresh_token'      # exchange refresh tokens for new access tokens
+      # - 'client_credentials' # machine-to-machine, no user context
+    ```
+
+    It is recommended to leave this at the default unless you have a specific reason to change it.
+  </Accordion>
+
+  <Accordion title="response_types">
+    The response types the authorization endpoint may return. Defaults to `code` when not specified.
+
+    ```yaml
+    response_types:
+      - 'code'   # authorization code flow (recommended)
+    ```
+
+    It is recommended to leave this at the default unless you know what you are doing.
+  </Accordion>
+
+  <Accordion title="authorization_policy">
+    The minimum authentication factor required before Authelia issues tokens for this client.
+
+    ```yaml
+    authorization_policy: 'two_factor'   # require MFA (default)
+    # authorization_policy: 'one_factor' # password only
+    ```
+
+    You can also reference a custom policy name defined under `identity_providers.oidc.authorization_policies`.
+  </Accordion>
+
+  <Accordion title="consent_mode">
+    Controls how Authelia collects user consent for this client.
+
+    ```yaml
+    consent_mode: 'explicit'         # user must approve each session (default for new clients)
+    # consent_mode: 'implicit'       # consent assumed, no prompt shown
+    # consent_mode: 'pre-configured' # consent remembered for a configurable duration
+    # consent_mode: 'auto'           # explicit for new consent, pre-configured once granted
+    ```
+
+    When using `pre-configured`, configure `pre_configured_consent_duration`:
+
+    ```yaml
+    consent_mode: 'pre-configured'
+    pre_configured_consent_duration: '1 week'
+    ```
+  </Accordion>
+
+  <Accordion title="require_pkce and pkce_challenge_method">
+    PKCE (Proof Key for Code Exchange, RFC 7636) prevents authorization code interception attacks.
+
+    ```yaml
+    require_pkce: true               # enforce PKCE for this client
+    pkce_challenge_method: 'S256'    # SHA-256 challenge (recommended); alternative: 'plain'
+    ```
+
+    Setting `pkce_challenge_method` implicitly enables `require_pkce`. Public clients always require PKCE regardless of these settings.
+  </Accordion>
+
+  <Accordion title="require_pushed_authorization_requests">
+    When `true`, this client must use PAR (Pushed Authorization Requests, RFC 9126). The client pushes the authorization parameters to `/api/oidc/pushed-authorization-request` before redirecting the user.
+
+    ```yaml
+    require_pushed_authorization_requests: false   # default
+    ```
+
+    PAR prevents tampering with authorization request parameters in the browser redirect.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Token endpoint authentication methods
+
+The `token_endpoint_auth_method` field controls how the client authenticates to the token endpoint.
+
+| Method | `public` | Description |
+|---|---|---|
+| `client_secret_basic` | `false` | Credentials sent as an HTTP Basic Authorization header. Default for confidential clients. |
+| `client_secret_post` | `false` | Credentials sent in the POST body. Supported but less preferred than Basic. |
+| `private_key_jwt` | `false` | Client signs a JWT with its private key. No shared secret required. |
+| `client_secret_jwt` | `false` | Client signs a JWT using the shared `client_secret` as the HMAC key. |
+| `none` | `true` | No authentication. Default for public clients. Requires PKCE. |
+
+```yaml
+# Confidential client — Basic authentication (default)
+token_endpoint_auth_method: 'client_secret_basic'
+
+# Private key JWT — no shared secret
+token_endpoint_auth_method: 'private_key_jwt'
+token_endpoint_auth_signing_alg: 'RS256'
+jwks_uri: 'https://app.example.com/.well-known/jwks.json'
+```
+
+<Note>
+  `private_key_jwt` is the most secure option for confidential clients. It removes the shared-secret entirely and ties authentication to a keypair you control.
+</Note>
+
+---
+
+## Examples
+
+<Tabs>
+  <Tab title="Web app">
+    A traditional server-side web application using the authorization code flow with PKCE and `client_secret_basic` authentication.
+
+    ```yaml
+    identity_providers:
+      oidc:
+        clients:
+          - client_id: 'webapp'
+            client_name: 'My Web Application'
+            # Digest of the plaintext secret — generate with:
+            # authelia crypto hash generate pbkdf2 --variant sha512
+            client_secret: '$pbkdf2-sha512$310000$c8p78n7pUMln0jzvd4aK4Q$JNRBzwAo0ek5qKn50cFzzvE9RXV88h1wJn5KGiHrD0YKtZaR/nCb2CJPOsKaPK0hjf.9yHxzQGZziziccp6Yng'
+            public: false
+            redirect_uris:
+              - 'https://app.example.com/oauth2/callback'
+            scopes:
+              - 'openid'
+              - 'profile'
+              - 'email'
+              - 'groups'
+              - 'offline_access'
+            grant_types:
+              - 'authorization_code'
+              - 'refresh_token'
+            response_types:
+              - 'code'
+            authorization_policy: 'two_factor'
+            consent_mode: 'explicit'
+            require_pkce: true
+            pkce_challenge_method: 'S256'
+            token_endpoint_auth_method: 'client_secret_basic'
+    ```
+  </Tab>
+
+  <Tab title="Public SPA">
+    A single-page application running entirely in the browser. No secret is used. PKCE is mandatory.
+
+    ```yaml
+    identity_providers:
+      oidc:
+        clients:
+          - client_id: 'my-spa'
+            client_name: 'My Single-Page Application'
+            public: true           # no client_secret
+            redirect_uris:
+              - 'https://spa.example.com/auth/callback'
+            scopes:
+              - 'openid'
+              - 'profile'
+              - 'email'
+            grant_types:
+              - 'authorization_code'
+            response_types:
+              - 'code'
+            authorization_policy: 'two_factor'
+            consent_mode: 'pre-configured'
+            pre_configured_consent_duration: '1 week'
+            require_pkce: true
+            pkce_challenge_method: 'S256'
+            token_endpoint_auth_method: 'none'
+    ```
+
+    <Note>
+      SPAs should not use `offline_access` / refresh tokens unless the token is stored in a back-end for token (BFF) pattern. Storing refresh tokens in browser storage is a security risk.
+    </Note>
+  </Tab>
+
+  <Tab title="Service account">
+    A machine-to-machine client using the `client_credentials` grant. There is no user context — no `openid` scope and no redirect URI required.
+
+    ```yaml
+    identity_providers:
+      oidc:
+        clients:
+          - client_id: 'ci-pipeline'
+            client_name: 'CI/CD Pipeline'
+            client_secret: '$pbkdf2-sha512$310000$c8p78n7pUMln0jzvd4aK4Q$JNRBzwAo0ek5qKn50cFzzvE9RXV88h1wJn5KGiHrD0YKtZaR/nCb2CJPOsKaPK0hjf.9yHxzQGZziziccp6Yng'
+            public: false
+            redirect_uris: []
+            scopes:
+              - 'groups'
+            grant_types:
+              - 'client_credentials'
+            response_types:
+              - 'code'
+            authorization_policy: 'one_factor'
+            consent_mode: 'implicit'
+            token_endpoint_auth_method: 'client_secret_basic'
+    ```
+
+    <Warning>
+      The `client_credentials` grant does not involve a user. Do not include `openid` in the scopes list — an ID token cannot be issued without a user subject. Use this grant only for service-to-service communication.
+    </Warning>
+  </Tab>
+</Tabs>
+
+---
+
+## Generating a hashed client secret
+
+Authelia requires client secrets to be stored as password digests, not plaintext. Use the built-in CLI to generate a compatible hash:
+
+```bash
+authelia crypto hash generate pbkdf2 --variant sha512
+```
+
+Example output:
+
+```
+Digest: $pbkdf2-sha512$310000$c8p78n7pUMln0jzvd4aK4Q$JNRBzwAo0ek5qKn50cFzzvE9RXV88h1wJn5KGiHrD0YKtZaR/nCb2CJPOsKaPK0hjf.9yHxzQGZziziccp6Yng
+Plaintext: insecure_secret
+```
+
+Copy the `Digest` value into `client_secret` in your configuration. Provide the `Plaintext` value to your application.
+
+<Tip>
+  You can also use other supported algorithms. Run `authelia crypto hash generate --help` to see all options including `argon2`, `bcrypt`, and `sha2crypt`.
+</Tip>
+
+---
+
+## Full annotated client reference
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - ## Required. Unique client identifier sent by the application.
+        client_id: 'myapp'
+
+        ## Display name shown on the consent screen.
+        client_name: 'My Application'
+
+        ## Hashed client secret. Omit for public clients.
+        ## Generate with: authelia crypto hash generate pbkdf2 --variant sha512
+        client_secret: '$pbkdf2-sha512$310000$c8p78n7pUMln0jzvd4aK4Q$JNRBzwAo0ek5qKn50cFzzvE9RXV88h1wJn5KGiHrD0YKtZaR/nCb2CJPOsKaPK0hjf.9yHxzQGZziziccp6Yng'
+
+        ## Set to true for SPAs and native apps that cannot hold a secret.
+        public: false
+
+        ## Allowed redirect URIs. Values are case-sensitive.
+        redirect_uris:
+          - 'https://oidc.example.com:8080/oauth2/callback'
+
+        ## Scopes this client may request.
+        scopes:
+          - 'openid'
+          - 'groups'
+          - 'email'
+          - 'profile'
+
+        ## OAuth 2.0 grant types. Default: authorization_code.
+        grant_types:
+          - 'authorization_code'
+
+        ## Authorization endpoint response types. Default: code.
+        response_types:
+          - 'code'
+
+        ## Minimum authentication factor. Options: one_factor, two_factor, or a custom policy name.
+        authorization_policy: 'two_factor'
+
+        ## Consent behavior. Options: auto, explicit, implicit, pre-configured.
+        consent_mode: 'explicit'
+
+        ## How long a pre-configured consent remains valid (used when consent_mode is pre-configured or auto).
+        pre_configured_consent_duration: '1 week'
+
+        ## Require PKCE for this client.
+        require_pkce: false
+
+        ## Enforce a specific PKCE challenge method. Options: S256, plain.
+        pkce_challenge_method: 'S256'
+
+        ## Require PAR for this client.
+        require_pushed_authorization_requests: false
+
+        ## Token endpoint authentication method.
+        ## Options: client_secret_basic (default), client_secret_post, client_secret_jwt, private_key_jwt, none.
+        token_endpoint_auth_method: 'client_secret_basic'
+```

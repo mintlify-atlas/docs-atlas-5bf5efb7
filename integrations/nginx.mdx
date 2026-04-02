@@ -1,0 +1,258 @@
+---
+title: "NGINX"
+description: "Integrate Authelia with NGINX using the auth_request module"
+---
+
+## Overview
+
+Authelia integrates with NGINX through the [`ngx_http_auth_request_module`](https://nginx.org/en/docs/http/ngx_http_auth_request_module.html). When a request arrives at a protected location, NGINX issues a sub-request to Authelia's `/api/authz/auth-request` endpoint. Based on the response, NGINX either forwards the request to the upstream or redirects the client to the Authelia portal.
+
+<Note>
+The `ngx_http_auth_request_module` must be compiled into your NGINX build. Most official NGINX packages and the `nginx` Docker image include it. Verify with `nginx -V 2>&1 | grep auth_request`.
+</Note>
+
+## How it works
+
+1. A client sends a request to a location protected by `auth_request`.
+2. NGINX issues an internal sub-request to the `/authelia` location, which proxies to Authelia's `/api/authz/auth-request` endpoint.
+3. If Authelia returns `200`, NGINX proceeds with the original request.
+4. If Authelia returns `401`, NGINX redirects the client to the Authelia login portal.
+5. On success, response headers from Authelia (`Remote-User`, `Remote-Groups`, etc.) are captured and forwarded to the upstream.
+
+## Required headers
+
+Authelia needs the following headers on the auth sub-request to determine the original request's context:
+
+| Header | Value | Description |
+|---|---|---|
+| `X-Original-URL` | `$scheme://$http_host$request_uri` | Full URL of the original request |
+| `X-Forwarded-Proto` | `$scheme` | Protocol of the original request |
+| `X-Forwarded-Host` | `$http_host` | Host of the original request |
+| `X-Forwarded-For` | `$remote_addr` | Client IP address |
+| `Content-Length` | `""` | Must be empty for sub-requests |
+| `Content-Type` | `""` | Must be empty for sub-requests |
+
+## NGINX configuration
+
+### Upstream block
+
+Define the Authelia upstream in your `nginx.conf` or an included file:
+
+```nginx
+upstream authelia {
+    server authelia:9091;
+    keepalive 16;
+}
+```
+
+### Auth sub-request location
+
+Add a named location that proxies the sub-request to Authelia. This location is internal and not directly accessible by clients:
+
+```nginx
+location /authelia {
+    internal;
+    proxy_pass http://authelia/api/authz/auth-request;
+
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Content-Type "";
+
+    proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+}
+```
+
+### Protected server block
+
+Use `auth_request` in any location you want to protect, then capture the identity headers Authelia returns:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name myapp.example.com;
+
+    ssl_certificate     /etc/nginx/certs/cert.pem;
+    ssl_certificate_key /etc/nginx/certs/key.pem;
+
+    location / {
+        auth_request /authelia;
+        auth_request_set $user   $upstream_http_remote_user;
+        auth_request_set $groups $upstream_http_remote_groups;
+        auth_request_set $name   $upstream_http_remote_name;
+        auth_request_set $email  $upstream_http_remote_email;
+
+        proxy_set_header Remote-User   $user;
+        proxy_set_header Remote-Groups $groups;
+        proxy_set_header Remote-Name   $name;
+        proxy_set_header Remote-Email  $email;
+
+        error_page 401 = @authelia_redirect;
+
+        proxy_pass http://myapp-upstream;
+    }
+
+    location @authelia_redirect {
+        return 302 https://authelia.example.com/?rd=$scheme://$http_host$request_uri;
+    }
+
+    location /authelia {
+        internal;
+        proxy_pass http://authelia/api/authz/auth-request;
+
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Content-Type "";
+
+        proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+}
+```
+
+### Full nginx.conf example
+
+<CodeGroup>
+
+```nginx nginx.conf
+user nginx;
+worker_processes auto;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    upstream authelia {
+        server authelia:9091;
+        keepalive 16;
+    }
+
+    upstream myapp {
+        server myapp:8080;
+    }
+
+    server {
+        listen 80;
+        server_name _;
+        return 301 https://$host$request_uri;
+    }
+
+    server {
+        listen 443 ssl;
+        server_name authelia.example.com;
+
+        ssl_certificate     /etc/nginx/certs/cert.pem;
+        ssl_certificate_key /etc/nginx/certs/key.pem;
+
+        location / {
+            proxy_pass http://authelia;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+    }
+
+    server {
+        listen 443 ssl;
+        server_name myapp.example.com;
+
+        ssl_certificate     /etc/nginx/certs/cert.pem;
+        ssl_certificate_key /etc/nginx/certs/key.pem;
+
+        location / {
+            auth_request /authelia;
+            auth_request_set $user   $upstream_http_remote_user;
+            auth_request_set $groups $upstream_http_remote_groups;
+            auth_request_set $name   $upstream_http_remote_name;
+            auth_request_set $email  $upstream_http_remote_email;
+
+            proxy_set_header Remote-User   $user;
+            proxy_set_header Remote-Groups $groups;
+            proxy_set_header Remote-Name   $name;
+            proxy_set_header Remote-Email  $email;
+
+            error_page 401 = @authelia_redirect;
+
+            proxy_pass http://myapp;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        location @authelia_redirect {
+            return 302 https://authelia.example.com/?rd=$scheme://$http_host$request_uri;
+        }
+
+        location /authelia {
+            internal;
+            proxy_pass http://authelia/api/authz/auth-request;
+
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_set_header Content-Type "";
+
+            proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Host $http_host;
+            proxy_set_header X-Forwarded-For $remote_addr;
+
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+        }
+    }
+}
+```
+
+</CodeGroup>
+
+## Integration with ingress-nginx for Kubernetes
+
+When using the [ingress-nginx](https://kubernetes.github.io/ingress-nginx/) controller, configure Authelia via annotations on your `Ingress` resource:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: myapp-ingress
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: "https://authelia.example.com/api/authz/auth-request"
+    nginx.ingress.kubernetes.io/auth-signin: "https://authelia.example.com/?rd=$scheme://$best_http_host$request_uri"
+    nginx.ingress.kubernetes.io/auth-response-headers: "Remote-User,Remote-Groups,Remote-Name,Remote-Email"
+    nginx.ingress.kubernetes.io/auth-snippet: |
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_set_header X-Forwarded-Host $host;
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: myapp.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: myapp
+                port:
+                  number: 8080
+```
+
+<Warning>
+The `auth-url` annotation for ingress-nginx must point to the `/api/authz/auth-request` endpoint, not `/api/authz/forward-auth`. The two endpoints use different header conventions. Use `forward-auth` only with Traefik's ForwardAuth middleware.
+</Warning>

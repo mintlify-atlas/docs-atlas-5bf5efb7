@@ -1,0 +1,258 @@
+---
+title: "OpenID Connect 1.0"
+description: "Use Authelia as an OpenID Certified™ OAuth 2.0 / OIDC identity provider"
+---
+
+## Overview
+
+Authelia functions as an [OpenID Certified™](https://openid.net/certification/) OpenID Connect 1.0 Provider (OP). This means it can act as a central authentication authority, issuing tokens to registered client applications after verifying user identity.
+
+The implementation is built on the [oauthelia2](https://github.com/authelia/oauth2-provider) library and supports the full OAuth 2.0 and OpenID Connect 1.0 specification surface, including PKCE, PAR, token introspection, and token revocation.
+
+<Note>
+  The OIDC provider feature must be explicitly enabled by configuring the `identity_providers.oidc` section in your Authelia configuration. No clients will be served without at least one registered client.
+</Note>
+
+---
+
+## Certification profiles
+
+Authelia's OIDC implementation covers the following [OpenID Certification](https://openid.net/certification/) profiles:
+
+<CardGroup cols={2}>
+  <Card title="Basic OP" icon="shield-check">
+    Authorization Code Flow with `openid` scope and standard claims.
+  </Card>
+  <Card title="Implicit OP" icon="bolt">
+    Implicit Flow returning `id_token` and/or `token` directly from the authorization endpoint.
+  </Card>
+  <Card title="Hybrid OP" icon="code-branch">
+    Hybrid Flow combining code and token responses in a single authorization response.
+  </Card>
+  <Card title="Form Post OP" icon="file-lines">
+    `form_post` response mode delivering authorization responses via HTTP POST to the redirect URI.
+  </Card>
+  <Card title="Config OP" icon="gear">
+    Discovery document served at `/.well-known/openid-configuration` for automatic client configuration.
+  </Card>
+</CardGroup>
+
+---
+
+## Supported flows
+
+| Flow | `response_type` values | Description |
+|---|---|---|
+| Authorization Code | `code` | Most secure flow. Code exchanged for tokens at the token endpoint. |
+| Implicit | `id_token`, `token`, `id_token token` | Tokens returned directly from the authorization endpoint. |
+| Hybrid | `code id_token`, `code token`, `code id_token token` | Combination of code and tokens in the authorization response. |
+
+<Warning>
+  The implicit flow does not issue refresh tokens and is less secure than the authorization code flow with PKCE. Prefer authorization code + PKCE for new integrations.
+</Warning>
+
+---
+
+## Key features
+
+<AccordionGroup>
+  <Accordion title="PKCE (Proof Key for Code Exchange)">
+    Authelia supports and can enforce PKCE (RFC 7636) for all clients or only for public clients. The supported challenge method is `S256`. PKCE is enforced for public clients by default.
+
+    Configure enforcement at the provider level with `enforce_pkce`, or per-client with `require_pkce` and `pkce_challenge_method`.
+  </Accordion>
+  <Accordion title="PAR (Pushed Authorization Requests)">
+    Pushed Authorization Requests (RFC 9126) allow clients to push authorization request parameters directly to the authorization server before redirecting the user, preventing tampering. Authelia exposes a PAR endpoint at `/api/oidc/pushed-authorization-request`.
+
+    PAR can be required globally via `require_pushed_authorization_requests: true`, or per-client.
+  </Accordion>
+  <Accordion title="Token introspection">
+    Authelia supports RFC 7662 token introspection at `/api/oidc/introspection`. This allows resource servers to validate opaque or JWT access tokens and retrieve their metadata.
+
+    Introspection responses can optionally be signed and encrypted on a per-client basis.
+  </Accordion>
+  <Accordion title="Token revocation">
+    Authelia supports RFC 7009 token revocation at `/api/oidc/revocation`. Clients can revoke access tokens and refresh tokens. Revoked tokens are immediately invalidated.
+  </Accordion>
+  <Accordion title="JWT Secured Authorization Response Mode (JARM)">
+    Authorization responses can be delivered as signed (and optionally encrypted) JWTs using JARM response modes: `jwt`, `query.jwt`, `fragment.jwt`, and `form_post.jwt`.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Endpoints
+
+The table below lists all OIDC-related endpoints served by Authelia. Replace `https://auth.example.com` with your Authelia base URL.
+
+| Endpoint | Method | Path | Description |
+|---|---|---|---|
+| Discovery | `GET` | `/.well-known/openid-configuration` | OpenID Connect Discovery 1.0 document |
+| OAuth2 Metadata | `GET` | `/.well-known/oauth-authorization-server` | OAuth 2.0 Authorization Server Metadata (RFC 8414) |
+| JWKS | `GET` | `/jwks.json` | JSON Web Key Set for token signature verification |
+| Authorization | `GET` / `POST` | `/api/oidc/authorization` | Authorization endpoint |
+| Token | `POST` | `/api/oidc/token` | Token endpoint |
+| Userinfo | `GET` / `POST` | `/api/oidc/userinfo` | Userinfo endpoint |
+| Introspection | `POST` | `/api/oidc/introspection` | Token introspection (RFC 7662) |
+| Revocation | `POST` | `/api/oidc/revocation` | Token revocation (RFC 7009) |
+| PAR | `POST` | `/api/oidc/pushed-authorization-request` | Pushed Authorization Request endpoint |
+| Device Authorization | `POST` | `/api/oidc/device-authorization` | Device Authorization Grant (RFC 8628) |
+
+### Discovery endpoint
+
+The discovery document is automatically generated from the running configuration and contains all supported algorithms, scopes, grant types, and endpoint URLs.
+
+```bash
+curl https://auth.example.com/.well-known/openid-configuration
+```
+
+### JWKS endpoint
+
+Public keys used to verify token signatures are published at:
+
+```bash
+curl https://auth.example.com/jwks.json
+```
+
+---
+
+## Provider-level configuration
+
+The `identity_providers.oidc` block in your configuration file controls global provider behavior. The full reference is shown below.
+
+```yaml
+identity_providers:
+  oidc:
+    ## Required. Signs OAuth2 tokens (authorization codes, access tokens, refresh tokens).
+    ## Generate with: openssl rand -hex 32
+    hmac_secret: 'this_is_a_secret_abc123abc123abc'
+
+    ## JSON Web Key Set. At least one RS256 key is required.
+    jwks:
+      - key_id: 'main'           # Optional. Auto-generated if omitted. Max 7 alphanumeric chars.
+        algorithm: 'RS256'       # Key algorithm. Options: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512
+        use: 'sig'               # Key use. Only 'sig' is currently supported.
+        key: |
+          -----BEGIN PRIVATE KEY-----
+          ...
+          -----END PRIVATE KEY-----
+        ## Optional: certificate chain matching the key, ordered top-to-bottom.
+        # certificate_chain: |
+        #   -----BEGIN CERTIFICATE-----
+        #   ...
+        #   -----END CERTIFICATE-----
+
+    ## Token lifespans (duration syntax, e.g. '1 hour', '30 minutes').
+    lifespans:
+      access_token: '1 hour'
+      authorize_code: '1 minute'
+      id_token: '1 hour'
+      refresh_token: '90 minutes'
+
+    ## PKCE enforcement. Options: 'always', 'public_clients_only', 'never'
+    ## Default: 'public_clients_only'. Changing to 'never' is strongly discouraged.
+    enforce_pkce: 'public_clients_only'
+
+    ## Minimum entropy for state/nonce parameters. Values below 8 are strongly discouraged.
+    minimum_parameter_entropy: 8
+
+    ## Cross-Origin Resource Sharing (CORS) configuration.
+    cors:
+      ## Endpoints that accept cross-origin requests.
+      endpoints:
+        - 'authorization'
+        - 'pushed-authorization-request'
+        - 'token'
+        - 'revocation'
+        - 'introspection'
+        - 'userinfo'
+      ## Explicit list of allowed origins.
+      allowed_origins:
+        - 'https://app.example.com'
+      ## Automatically derive allowed origins from registered client redirect URIs.
+      allowed_origins_from_client_redirect_uris: false
+
+    ## Custom authorization policies for use by clients.
+    authorization_policies:
+      strict_two_factor:
+        default_policy: 'two_factor'
+        rules:
+          - policy: 'one_factor'
+            subject: 'group:services'
+            networks:
+              - '192.168.1.0/24'
+
+    ## Require PAR for all clients globally.
+    # require_pushed_authorization_requests: false
+
+    ## Enable debug messages in client error responses.
+    # enable_client_debug_messages: false
+```
+
+### Configuration reference
+
+<AccordionGroup>
+  <Accordion title="hmac_secret">
+    **Required.** A random secret string used to sign OAuth 2.0 tokens (authorization codes, access tokens, and refresh tokens). This value can also be loaded from a [secret file](https://www.authelia.com/c/secrets).
+
+    Generate a secure value with:
+    ```bash
+    openssl rand -hex 32
+    ```
+  </Accordion>
+  <Accordion title="jwks">
+    Defines the JSON Web Key Set used to sign ID tokens, access tokens (when JWT mode is enabled), and other signed responses. At least one key with algorithm `RS256` must be present.
+
+    **Supported algorithms:** `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`
+
+    RSA keys must be at least 2048 bits. The `key_id` is embedded in the JWT `kid` header and must be 7 or fewer alphanumeric characters.
+
+    Generate an RSA key pair:
+    ```bash
+    openssl genrsa -out private.pem 2048
+    ```
+  </Accordion>
+  <Accordion title="lifespans">
+    Controls how long each token type remains valid. All values use the [duration common syntax](https://www.authelia.com/c/common#duration) (e.g., `'1 hour'`, `'30 minutes'`).
+
+    | Field | Default | Description |
+    |---|---|---|
+    | `access_token` | `1 hour` | Access token validity |
+    | `authorize_code` | `1 minute` | Authorization code validity |
+    | `id_token` | `1 hour` | ID token validity |
+    | `refresh_token` | `90 minutes` | Refresh token validity |
+
+    Lifespans can be overridden per-client using named custom lifespan configurations.
+  </Accordion>
+  <Accordion title="enforce_pkce">
+    Controls whether PKCE is required. Accepts:
+    - `always` — all clients must use PKCE
+    - `public_clients_only` — only public clients (no secret) must use PKCE (default)
+    - `never` — PKCE is never required (strongly discouraged)
+  </Accordion>
+  <Accordion title="cors">
+    Controls Cross-Origin Resource Sharing for OIDC endpoints. The `endpoints` list specifies which OIDC endpoints accept cross-origin requests.
+
+    `allowed_origins_from_client_redirect_uris` automatically adds the origin of each registered client's redirect URIs. Origins with `localhost` as the hostname are excluded even when this option is enabled.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Standard scopes
+
+The following scopes are supported and return the corresponding claims in the ID token and userinfo response:
+
+| Scope | Claims returned |
+|---|---|
+| `openid` | `sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `acr`, `amr`, `azp` |
+| `profile` | `name`, `given_name`, `family_name`, `middle_name`, `nickname`, `preferred_username`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `locale`, `updated_at` |
+| `email` | `email`, `email_verified`, `alt_emails` |
+| `groups` | `groups` |
+| `address` | `address` |
+| `phone` | `phone_number`, `phone_number_verified` |
+| `offline_access` | Issues a refresh token |
+
+<Info>
+  The `groups` scope is an Authelia extension. It includes the user's LDAP or database groups in the token, which is useful for authorization decisions in downstream applications.
+</Info>

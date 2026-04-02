@@ -1,0 +1,286 @@
+---
+title: "Kubernetes"
+description: "Deploy Authelia on Kubernetes with Helm and configure ingress authentication"
+---
+
+## Overview
+
+The recommended way to deploy Authelia on Kubernetes is via the official Helm chart. The chart manages the Deployment, Service, ConfigMap, and Secret resources. After deploying Authelia, you configure your ingress controller to use it as an external authentication provider.
+
+Authelia supports the following ingress controllers on Kubernetes:
+
+- **ingress-nginx** — via `auth-url` and `auth-signin` annotations
+- **Traefik** — via ForwardAuth middleware (CRD or Ingress annotation)
+- **Istio** — via `ExtensionProvider` and `AuthorizationPolicy`
+- **Envoy Gateway** — via `SecurityPolicy` with an external auth service
+
+## Deploying with Helm
+
+<Steps>
+  <Step title="Add the Helm repository">
+
+```bash
+helm repo add authelia https://charts.authelia.com
+helm repo update
+```
+
+  </Step>
+  <Step title="Create a values file">
+
+Create a `values.yaml` file to customize the deployment. At minimum, configure the number of replicas, the domain, and references to your secrets.
+
+```yaml
+pod:
+  replicas: 1
+
+configMap:
+  theme: light
+  default_redirection_url: 'https://authelia.example.com'
+  default_2fa_method: ''
+  log:
+    level: info
+  totp:
+    issuer: authelia.example.com
+  authentication_backend:
+    file:
+      path: /config/users_database.yml
+  access_control:
+    default_policy: deny
+    rules:
+      - domain: '*.example.com'
+        policy: two_factor
+  session:
+    name: authelia_session
+    same_site: lax
+    expiration: 1h
+    inactivity: 5m
+    remember_me: 1M
+    cookies:
+      - domain: example.com
+        authelia_url: 'https://authelia.example.com'
+  regulation:
+    max_retries: 3
+    find_time: 2m
+    ban_time: 5m
+  storage:
+    local:
+      path: /config/db.sqlite3
+  notifier:
+    filesystem:
+      filename: /config/notifications.txt
+
+secret:
+  existingSecret: authelia-secrets
+```
+
+  </Step>
+  <Step title="Create the Kubernetes secret">
+
+Authelia expects sensitive values to be provided as a Kubernetes Secret. The keys vary based on your configuration, but a minimal set includes:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: authelia-secrets
+  namespace: authelia
+type: Opaque
+stringData:
+  JWT_TOKEN: "a_very_long_random_string_at_least_64_chars"
+  SESSION_ENCRYPTION_KEY: "another_very_long_random_string_at_least_64_chars"
+  STORAGE_ENCRYPTION_KEY: "yet_another_very_long_random_string_at_least_64_chars"
+```
+
+Generate secure random values with:
+
+```bash
+tr -cd '[:alnum:]' < /dev/urandom | head -c 64
+```
+
+  </Step>
+  <Step title="Install the chart">
+
+```bash
+helm install authelia authelia/authelia \
+  --namespace authelia \
+  --create-namespace \
+  -f values.yaml
+```
+
+To upgrade an existing release:
+
+```bash
+helm upgrade authelia authelia/authelia \
+  --namespace authelia \
+  -f values.yaml
+```
+
+  </Step>
+</Steps>
+
+## Ingress controller configuration
+
+<Tabs>
+  <Tab title="ingress-nginx">
+
+Configure authentication on a protected `Ingress` resource using annotations. The `auth-url` annotation must point to Authelia's `/api/authz/auth-request` endpoint, reachable from within the cluster.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: myapp-ingress
+  namespace: default
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: "https://authelia.example.com/api/authz/auth-request"
+    nginx.ingress.kubernetes.io/auth-signin: "https://authelia.example.com/?rd=$scheme://$best_http_host$request_uri"
+    nginx.ingress.kubernetes.io/auth-response-headers: "Remote-User,Remote-Groups,Remote-Name,Remote-Email"
+    nginx.ingress.kubernetes.io/auth-snippet: |
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_set_header X-Forwarded-Host $host;
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: myapp.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: myapp
+                port:
+                  number: 8080
+```
+
+<Info>
+The `auth-url` uses the external Authelia URL. If Authelia is in the same cluster you can also use the internal service URL: `http://authelia.authelia.svc.cluster.local/api/authz/auth-request`.
+</Info>
+
+  </Tab>
+  <Tab title="Traefik CRD">
+
+Use Traefik's `Middleware` CRD to define the ForwardAuth integration, then reference it from an `IngressRoute`.
+
+```yaml
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: authelia
+  namespace: default
+spec:
+  forwardAuth:
+    address: 'http://authelia.authelia.svc.cluster.local/api/authz/forward-auth'
+    trustForwardHeader: true
+    authResponseHeaders:
+      - Remote-User
+      - Remote-Groups
+      - Remote-Name
+      - Remote-Email
+```
+
+Apply the middleware to a route in an `IngressRoute`:
+
+```yaml
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: myapp-ingressroute
+  namespace: default
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`myapp.example.com`)
+      kind: Rule
+      middlewares:
+        - name: authelia
+          namespace: default
+      services:
+        - name: myapp
+          port: 8080
+  tls:
+    certResolver: letsencrypt
+```
+
+  </Tab>
+  <Tab title="Traefik Ingress">
+
+If you are using standard `Ingress` resources with Traefik rather than `IngressRoute` CRDs, apply the ForwardAuth middleware via an annotation:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: myapp-ingress
+  namespace: default
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: "default-authelia@kubernetescrd"
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: myapp.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: myapp
+                port:
+                  number: 8080
+```
+
+The annotation value format is `<namespace>-<middleware-name>@kubernetescrd`. This requires the `Middleware` CRD to already exist in the `default` namespace (see the Traefik CRD tab).
+
+  </Tab>
+</Tabs>
+
+## ConfigMap and Secret management
+
+The Helm chart creates a `ConfigMap` for the Authelia configuration and references a `Secret` for sensitive values. You can manage these independently if you prefer:
+
+<CodeGroup>
+
+```yaml authelia-config.yaml (ConfigMap override)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authelia
+  namespace: authelia
+data:
+  configuration.yml: |
+    log:
+      level: info
+    theme: light
+    default_redirection_url: 'https://authelia.example.com'
+    session:
+      name: authelia_session
+      cookies:
+        - domain: example.com
+          authelia_url: 'https://authelia.example.com'
+    # ... remaining configuration
+```
+
+```yaml authelia-secret.yaml (Secret)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: authelia-secrets
+  namespace: authelia
+type: Opaque
+stringData:
+  JWT_TOKEN: "change_me_to_a_random_64_char_string"
+  SESSION_ENCRYPTION_KEY: "change_me_to_a_random_64_char_string"
+  STORAGE_ENCRYPTION_KEY: "change_me_to_a_random_64_char_string"
+```
+
+</CodeGroup>
+
+<Warning>
+Do not store plain secrets in version control. Use a secrets management tool such as [Sealed Secrets](https://github.com/bitnami-labs/sealed-secrets), [External Secrets Operator](https://external-secrets.io/), or Vault to inject secrets into the cluster.
+</Warning>
+
+<Tip>
+Set `pod.replicas` to `2` or more for high availability. When running multiple replicas, you must configure a shared Redis session store and a PostgreSQL or MySQL storage backend instead of the local SQLite database.
+</Tip>

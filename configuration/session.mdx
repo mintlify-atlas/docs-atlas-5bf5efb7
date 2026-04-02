@@ -1,0 +1,179 @@
+---
+title: "Session Management"
+description: "Configure session cookies, expiration, and Redis storage"
+---
+
+Authelia uses encrypted cookies to track authenticated sessions. You can configure session duration, inactivity timeouts, and the storage backend used to persist session data.
+
+## Session cookies
+
+Each authenticated user receives an encrypted session cookie scoped to a specific domain. You configure one cookie entry per domain you want Authelia to protect.
+
+```yaml
+session:
+  secret: 'insecure_session_secret'
+  cookies:
+    - name: 'authelia_session'
+      domain: 'example.com'
+      authelia_url: 'https://auth.example.com'
+      default_redirection_url: 'https://www.example.com'
+      same_site: 'lax'
+      expiration: '1 hour'
+      inactivity: '5 minutes'
+      remember_me: '1 month'
+```
+
+## Cookie settings
+
+| Option | Default | Description |
+|---|---|---|
+| `name` | `authelia_session` | The cookie name set in the browser. |
+| `domain` | — | The domain to protect. The Authelia portal must be on this domain. |
+| `authelia_url` | — | Required. Full HTTPS URL of the Authelia portal for proxy redirects. |
+| `default_redirection_url` | — | Where to send users after login when no redirect target was set. |
+| `same_site` | `lax` | Cookie `SameSite` attribute. Options: `none`, `lax`, `strict`. |
+| `expiration` | `1h` | Session lifetime when remember me is not selected. |
+| `inactivity` | `5m` | Session is destroyed after this period of inactivity. |
+| `remember_me` | `1M` | Session lifetime when the user selects "remember me". Set to `-1` to disable. |
+
+<Note>
+`inactivity` is only active when `remember_me` is not selected. If a user selects "remember me", the `remember_me` duration takes over and the `inactivity` setting is ignored.
+</Note>
+
+## Per-domain cookie configuration
+
+Authelia supports protecting multiple domains from a single instance. Add one entry per domain under `cookies`:
+
+```yaml
+session:
+  secret: 'insecure_session_secret'
+  cookies:
+    - name: 'authelia_session'
+      domain: 'example.com'
+      authelia_url: 'https://auth.example.com'
+      expiration: '1 hour'
+      inactivity: '5 minutes'
+    - name: 'authelia_session'
+      domain: 'other-example.com'
+      authelia_url: 'https://auth.other-example.com'
+      expiration: '2 hours'
+      inactivity: '10 minutes'
+```
+
+## Session storage backends
+
+<Tabs>
+  <Tab title="In-memory (default)">
+    When no Redis configuration is provided, Authelia stores sessions in process memory. This is the default behavior.
+
+    **Limitations:**
+    - Sessions are lost on Authelia restart
+    - Only works with a single Authelia instance
+    - Not suitable for high-availability deployments
+
+    ```yaml
+    session:
+      secret: 'insecure_session_secret'
+      cookies:
+        - domain: 'example.com'
+          authelia_url: 'https://auth.example.com'
+    ```
+
+    <Warning>
+    Do not use in-memory session storage in production if you require zero-downtime restarts or run more than one Authelia instance.
+    </Warning>
+  </Tab>
+  <Tab title="Redis">
+    Redis stores sessions externally, allowing multiple Authelia instances to share session state and sessions to survive restarts.
+
+    ```yaml
+    session:
+      secret: 'insecure_session_secret'
+      cookies:
+        - domain: 'example.com'
+          authelia_url: 'https://auth.example.com'
+      redis:
+        host: '127.0.0.1'
+        port: 6379
+        username: 'authelia'
+        password: 'authelia'
+        database_index: 0
+        maximum_active_connections: 8
+        minimum_idle_connections: 0
+        timeout: '5 seconds'
+        max_retries: 3
+        tls:
+          server_name: 'myredis.example.com'
+          skip_verify: false
+          minimum_version: 'TLS1.2'
+          maximum_version: 'TLS1.3'
+    ```
+
+    **Connection options:**
+
+    | Option | Default | Description |
+    |---|---|---|
+    | `host` | — | Redis server hostname or IP. Use an absolute path for a Unix socket. |
+    | `port` | `6379` | Redis server port. |
+    | `username` | — | Redis 6+ ACL username. |
+    | `password` | — | Redis password. Can be set via secret file. |
+    | `database_index` | `0` | Redis DB index (SELECT command). |
+    | `maximum_active_connections` | `8` | Maximum concurrent connections to Redis. |
+    | `minimum_idle_connections` | `0` | Target number of idle connections to keep ready. |
+    | `timeout` | `5 seconds` | Connection timeout. |
+    | `max_retries` | `3` | Retry count on failed commands. Set to `0` to disable. |
+
+    **TLS options:**
+
+    | Option | Default | Description |
+    |---|---|---|
+    | `tls.server_name` | — | Certificate CN/SAN to validate against. |
+    | `tls.skip_verify` | `false` | Skip certificate verification. Strongly discouraged. |
+    | `tls.minimum_version` | `TLS1.2` | Minimum TLS version. |
+    | `tls.maximum_version` | `TLS1.3` | Maximum TLS version. |
+  </Tab>
+  <Tab title="Redis Sentinel">
+    Redis Sentinel provides high-availability Redis with automatic failover. Authelia connects to the Sentinel nodes to discover the current master.
+
+    ```yaml
+    session:
+      secret: 'insecure_session_secret'
+      cookies:
+        - domain: 'example.com'
+          authelia_url: 'https://auth.example.com'
+      redis:
+        host: 'sentinel-node1'
+        port: 6379
+        username: 'authelia'
+        password: 'authelia'
+        database_index: 0
+        maximum_active_connections: 8
+        high_availability:
+          sentinel_name: 'mysentinel'
+          sentinel_username: 'sentinel_specific_user'
+          sentinel_password: 'sentinel_specific_pass'
+          nodes:
+            - host: 'sentinel-node1'
+              port: 6379
+            - host: 'sentinel-node2'
+              port: 6379
+          route_by_latency: false
+          route_randomly: false
+    ```
+
+    **Sentinel options:**
+
+    | Option | Description |
+    |---|---|
+    | `high_availability.sentinel_name` | The Sentinel master name (also called Master Name). Required. |
+    | `high_availability.sentinel_username` | Optional username specific to Sentinel authentication. |
+    | `high_availability.sentinel_password` | Optional password specific to Sentinel authentication. |
+    | `high_availability.nodes` | List of Sentinel node addresses to seed the connection. |
+    | `high_availability.route_by_latency` | Route to the node with lowest latency. |
+    | `high_availability.route_randomly` | Route to a random node. |
+
+    <Note>
+    You must define either `redis.host` or at least one entry under `high_availability.nodes` for Sentinel to function.
+    </Note>
+  </Tab>
+</Tabs>

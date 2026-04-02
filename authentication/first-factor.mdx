@@ -1,0 +1,367 @@
+---
+title: "First Factor Authentication"
+description: "Username/password and user backend configuration"
+---
+
+First-factor authentication is the initial step in Authelia's authentication flow — users supply a username and password, which are verified against a configured backend. Authelia supports two backends: a flat **file** database for simple or development deployments, and **LDAP** (including Active Directory) for production environments.
+
+<Note>
+  Only one authentication backend can be active at a time. Choose either `file` or `ldap` under `authentication_backend`.
+</Note>
+
+## File backend
+
+The file backend stores users in a YAML file on disk. It is straightforward to configure and requires no external service, but it cannot be shared across multiple Authelia instances. Use it for development, testing, or single-node deployments.
+
+### Database location
+
+The default path is `/config/users_database.yml`. Override it with the `path` option:
+
+```yaml
+authentication_backend:
+  file:
+    path: '/config/users_database.yml'
+    watch: false
+    search:
+      email: false
+      case_insensitive: false
+```
+
+Setting `watch: true` causes Authelia to reload the file automatically when it changes on disk.
+
+### Database format
+
+The file uses a `users:` map where each key is the username:
+
+```yaml
+users:
+  john:
+    disabled: false
+    displayname: "John Doe"
+    password: "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0$hash"
+    email: john.doe@example.com
+    groups:
+      - admins
+      - dev
+  alice:
+    disabled: false
+    displayname: "Alice Smith"
+    password: "$argon2id$v=19$m=65536,t=3,p=4$anothersalt$anotherhash"
+    email: alice.smith@example.com
+    groups:
+      - dev
+```
+
+| Field         | Required | Description                                                    |
+| ------------- | -------- | -------------------------------------------------------------- |
+| `disabled`    | No       | Set to `true` to prevent login without removing the user entry |
+| `displayname` | Yes      | Human-readable name shown in the UI                            |
+| `password`    | Yes      | Hashed password string (see below)                             |
+| `email`       | Yes      | Email address used for password reset notifications            |
+| `groups`      | No       | List of group names used in access control rules               |
+
+### Password hashing
+
+Authelia supports multiple hashing algorithms. **Argon2id** is the default and recommended choice.
+
+<Tabs>
+  <Tab title="Argon2 (recommended)">
+    ```yaml
+    authentication_backend:
+      file:
+        password:
+          algorithm: 'argon2'
+          argon2:
+            variant: 'argon2id'
+            iterations: 3
+            memory: 65536
+            parallelism: 4
+            key_length: 32
+            salt_length: 16
+    ```
+  </Tab>
+  <Tab title="bcrypt">
+    ```yaml
+    authentication_backend:
+      file:
+        password:
+          algorithm: 'bcrypt'
+          bcrypt:
+            variant: 'standard'
+            cost: 12
+    ```
+  </Tab>
+  <Tab title="scrypt">
+    ```yaml
+    authentication_backend:
+      file:
+        password:
+          algorithm: 'scrypt'
+          scrypt:
+            variant: 'scrypt'
+            iterations: 16
+            block_size: 8
+            parallelism: 1
+            key_length: 32
+            salt_length: 16
+    ```
+  </Tab>
+  <Tab title="PBKDF2">
+    ```yaml
+    authentication_backend:
+      file:
+        password:
+          algorithm: 'pbkdf2'
+          pbkdf2:
+            variant: 'sha512'
+            iterations: 310000
+            salt_length: 16
+    ```
+  </Tab>
+  <Tab title="SHA2Crypt">
+    ```yaml
+    authentication_backend:
+      file:
+        password:
+          algorithm: 'sha2crypt'
+          sha2crypt:
+            variant: 'sha512'
+            iterations: 50000
+            salt_length: 16
+    ```
+  </Tab>
+</Tabs>
+
+### Generating password hashes
+
+Use the Authelia CLI to generate a hash for a new user:
+
+```bash
+authelia crypto hash generate argon2 --password 'yourpassword'
+```
+
+For other algorithms:
+
+```bash
+# bcrypt
+authelia crypto hash generate bcrypt --password 'yourpassword'
+
+# scrypt
+authelia crypto hash generate scrypt --password 'yourpassword'
+
+# PBKDF2
+authelia crypto hash generate pbkdf2 --password 'yourpassword'
+```
+
+Copy the output string directly into the `password:` field in your users database file.
+
+<Warning>
+  Never store plaintext passwords. Always use the CLI or another hashing tool to generate a proper hash before adding it to the database.
+</Warning>
+
+---
+
+## LDAP backend
+
+The LDAP backend delegates credential verification and user lookups to an existing directory service. This is the recommended approach for production deployments, as it supports high availability and centralised user management.
+
+### Implementation presets
+
+Authelia ships with presets that configure sensible attribute defaults for common directory servers:
+
+<CardGroup cols={2}>
+  <Card title="Active Directory" icon="windows">
+    Use `implementation: 'activedirectory'` for Microsoft Active Directory and Azure AD DS. Sets `sAMAccountName` as the username attribute by default.
+  </Card>
+  <Card title="FreeIPA" icon="server">
+    Use `implementation: 'freeipa'` for Red Hat / FreeIPA deployments. Sets `uid` as the username attribute.
+  </Card>
+  <Card title="lldap" icon="database">
+    Use `implementation: 'lldap'` for the lightweight lldap server. Optimised for lldap's schema.
+  </Card>
+  <Card title="Custom" icon="sliders">
+    Use `implementation: 'custom'` to manually specify all attribute names and filters. This is the default if `implementation` is omitted.
+  </Card>
+</CardGroup>
+
+### Configuration
+
+```yaml
+authentication_backend:
+  refresh_interval: '5 minutes'
+  ldap:
+    address: 'ldaps://ldap.example.com:636'
+    implementation: 'custom'
+    timeout: '20 seconds'
+    start_tls: false
+    base_dn: 'dc=example,dc=com'
+    additional_users_dn: 'ou=users'
+    users_filter: '(&({username_attribute}={input})(objectClass=person))'
+    additional_groups_dn: 'ou=groups'
+    groups_filter: '(&(member={dn})(objectClass=groupOfNames))'
+    group_search_mode: 'filter'
+    user: 'cn=admin,dc=example,dc=com'
+    password: 'adminpassword'
+    attributes:
+      username: 'uid'
+      display_name: 'displayName'
+      mail: 'mail'
+      group_name: 'cn'
+```
+
+For Active Directory, update the relevant fields:
+
+```yaml
+authentication_backend:
+  ldap:
+    address: 'ldaps://dc.example.com:636'
+    implementation: 'activedirectory'
+    base_dn: 'dc=example,dc=com'
+    additional_users_dn: 'cn=users'
+    users_filter: '(&({username_attribute}={input})(objectCategory=person)(objectClass=user))'
+    user: 'cn=service-account,cn=users,dc=example,dc=com'
+    password: 'servicepassword'
+```
+
+### TLS and StartTLS
+
+<Tabs>
+  <Tab title="LDAPS (TLS)">
+    Use `ldaps://` in the address. Authelia validates the server certificate against the system trust store or the `certificates_directory` path.
+
+    ```yaml
+    authentication_backend:
+      ldap:
+        address: 'ldaps://ldap.example.com:636'
+        tls:
+          minimum_version: 'TLS1.2'
+          maximum_version: 'TLS1.3'
+    ```
+  </Tab>
+  <Tab title="StartTLS">
+    Use `ldap://` and set `start_tls: true` to upgrade the connection after initial contact.
+
+    ```yaml
+    authentication_backend:
+      ldap:
+        address: 'ldap://ldap.example.com:389'
+        start_tls: true
+        tls:
+          minimum_version: 'TLS1.2'
+    ```
+  </Tab>
+</Tabs>
+
+<Warning>
+  Avoid setting `tls.skip_verify: true` in production. Instead, add the CA certificate to `certificates_directory` so Authelia can validate the LDAP server's certificate.
+</Warning>
+
+### Key LDAP filter placeholders
+
+The following placeholders are available in `users_filter` and `groups_filter`:
+
+| Placeholder             | Description                              |
+| ----------------------- | ---------------------------------------- |
+| `{input}`               | The username as entered by the user      |
+| `{username_attribute}`  | The configured username attribute name   |
+| `{dn}`                  | The distinguished name of the user       |
+| `{mail_attribute}`      | The configured mail attribute name       |
+| `{date-time:generalized}` | Current time in generalizedTime format |
+
+To allow sign-in with either username or email:
+
+```yaml
+users_filter: '(&(|({username_attribute}={input})({mail_attribute}={input}))(objectClass=person))'
+```
+
+### Refresh interval
+
+Authelia caches user group memberships and re-fetches them from LDAP on the configured interval. Setting this too high means group changes won't be reflected immediately; setting it to `always` or `0` re-fetches on every request.
+
+```yaml
+authentication_backend:
+  refresh_interval: '5 minutes'
+```
+
+---
+
+## Password policies
+
+Authelia can enforce requirements on user-chosen passwords during reset or change operations. Two modes are available:
+
+<Tabs>
+  <Tab title="Standard">
+    Configure individual character class requirements and length bounds:
+
+    ```yaml
+    password_policy:
+      standard:
+        enabled: true
+        min_length: 8
+        max_length: 0        # 0 means no maximum
+        require_uppercase: true
+        require_lowercase: true
+        require_number: true
+        require_special: true
+    ```
+  </Tab>
+  <Tab title="zxcvbn">
+    Use the [zxcvbn](https://github.com/dropbox/zxcvbn) strength estimator. It scores passwords from 0 to 4 and rejects those below `min_score`. This approach does not enforce character classes but resists common patterns and dictionary words.
+
+    ```yaml
+    password_policy:
+      zxcvbn:
+        enabled: true
+        min_score: 3
+    ```
+
+    | Score | Strength      |
+    | ----- | ------------- |
+    | 0     | Very weak     |
+    | 1     | Weak          |
+    | 2     | Fair          |
+    | 3     | Strong        |
+    | 4     | Very strong   |
+  </Tab>
+</Tabs>
+
+<Note>
+  Only one policy mode (`standard` or `zxcvbn`) should be enabled at a time.
+</Note>
+
+---
+
+## Password reset
+
+Authelia ships a built-in password reset flow that sends a time-limited JWT link to the user's registered email address.
+
+<Steps>
+  <Step title="User requests reset">
+    The user enters their username on the reset password page. Authelia looks up the user's email from the configured backend.
+  </Step>
+  <Step title="Email is sent">
+    Authelia sends an email containing a signed JWT link. The token is valid for the duration configured in `identity_validation.reset_password.jwt_lifespan` (default: 5 minutes).
+  </Step>
+  <Step title="User sets new password">
+    The user follows the link, enters a new password, and Authelia updates the credential in the backend. For the file backend this writes directly to the YAML database; for LDAP it uses the Password Modify extended operation or `unicodePwd` (Active Directory).
+  </Step>
+</Steps>
+
+Configure the JWT signing options:
+
+```yaml
+identity_validation:
+  reset_password:
+    jwt_lifespan: '5 minutes'
+    jwt_algorithm: 'HS256'
+    jwt_secret: 'a_very_important_secret'
+```
+
+To disable the built-in reset flow entirely (for example, to redirect to an external portal):
+
+```yaml
+authentication_backend:
+  password_reset:
+    disable: false
+    custom_url: 'https://reset.example.com'
+```

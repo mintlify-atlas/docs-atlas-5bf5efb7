@@ -1,0 +1,180 @@
+---
+title: "Storage"
+description: "Configure SQLite, MySQL, PostgreSQL storage backends for Authelia"
+---
+
+Authelia requires a database to persist state across restarts and — when using Redis — across multiple nodes. The storage backend holds TOTP configurations, WebAuthn credentials, user bans, OIDC tokens, and other application data.
+
+## What Authelia stores
+
+- TOTP device registrations
+- WebAuthn / passkey credentials
+- Active user bans (from the regulation system)
+- OpenID Connect tokens and consent records
+- Schema migration version tracking
+
+## Encryption key
+
+All sensitive data written to the database is encrypted at rest. You must set `storage.encryption_key` to a randomly generated string of at least 20 characters.
+
+```yaml
+storage:
+  encryption_key: 'you_must_generate_a_random_string_of_more_than_twenty_chars_and_configure_this'
+```
+
+<Warning>
+If you change the encryption key after initial setup, you must use the Authelia CLI to re-encrypt existing data. Changing this value without using the CLI will make existing records unreadable.
+</Warning>
+
+<Tip>
+You can supply the encryption key via a secret file instead of embedding it in your config: set `AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE` to the path of a file containing the key value.
+</Tip>
+
+## Storage backends
+
+<Tabs>
+  <Tab title="SQLite3">
+    SQLite3 is the simplest option — no external database server required. Authelia stores everything in a single file on disk.
+
+    **Use SQLite when:**
+    - Running a single Authelia instance
+    - Testing or development
+    - Low-traffic deployments where simplicity matters more than redundancy
+
+    **Do not use SQLite for high-availability (HA) deployments.** SQLite does not support concurrent writes from multiple processes.
+
+    ```yaml
+    storage:
+      encryption_key: 'you_must_generate_a_random_string_of_more_than_twenty_chars'
+      local:
+        path: '/config/db.sqlite3'
+    ```
+
+    | Option | Description |
+    |---|---|
+    | `local.path` | Absolute path to the SQLite3 database file. Authelia creates the file if it does not exist. |
+  </Tab>
+  <Tab title="MySQL / MariaDB">
+    MySQL and MariaDB are supported for production single-node and HA deployments.
+
+    ```yaml
+    storage:
+      encryption_key: 'you_must_generate_a_random_string_of_more_than_twenty_chars'
+      mysql:
+        address: 'tcp://127.0.0.1:3306'
+        database: 'authelia'
+        username: 'authelia'
+        password: 'mypassword'
+        timeout: '5 seconds'
+        tls:
+          server_name: 'mysql.example.com'
+          skip_verify: false
+          minimum_version: 'TLS1.2'
+          maximum_version: 'TLS1.3'
+    ```
+
+    **Connection options:**
+
+    | Option | Default | Description |
+    |---|---|---|
+    | `address` | — | Server address in `[scheme://]host[:port]` format. Default port is `3306`. |
+    | `database` | — | Database name. |
+    | `username` | — | SQL authentication username. |
+    | `password` | — | SQL authentication password. Can be set via secret file. |
+    | `timeout` | `5 seconds` | Connection timeout. |
+
+    **TLS options:**
+
+    | Option | Default | Description |
+    |---|---|---|
+    | `tls.server_name` | — | Certificate CN/SAN to validate. Not required if the SAN matches the host. |
+    | `tls.skip_verify` | `false` | Skip certificate verification. Strongly discouraged. |
+    | `tls.minimum_version` | `TLS1.2` | Minimum TLS version. |
+    | `tls.maximum_version` | `TLS1.3` | Maximum TLS version. |
+  </Tab>
+  <Tab title="PostgreSQL">
+    PostgreSQL is recommended for production deployments. It supports an optional `schema` setting and multi-server failover.
+
+    ```yaml
+    storage:
+      encryption_key: 'you_must_generate_a_random_string_of_more_than_twenty_chars'
+      postgres:
+        address: 'tcp://127.0.0.1:5432'
+        database: 'authelia'
+        schema: 'public'
+        username: 'authelia'
+        password: 'mypassword'
+        timeout: '5 seconds'
+        tls:
+          server_name: 'postgres.example.com'
+          skip_verify: false
+          minimum_version: 'TLS1.2'
+          maximum_version: 'TLS1.3'
+    ```
+
+    **Connection options:**
+
+    | Option | Default | Description |
+    |---|---|---|
+    | `address` | — | Server address in `[scheme://]host[:port]` format. Default port is `5432`. |
+    | `database` | — | Database name. |
+    | `schema` | `public` | PostgreSQL schema name. |
+    | `username` | — | SQL authentication username. |
+    | `password` | — | SQL authentication password. Can be set via secret file. |
+    | `timeout` | `5 seconds` | Connection timeout. |
+
+    **TLS options:**
+
+    | Option | Default | Description |
+    |---|---|---|
+    | `tls.server_name` | — | Certificate CN/SAN to validate. |
+    | `tls.skip_verify` | `false` | Skip certificate verification. Strongly discouraged. |
+    | `tls.minimum_version` | `TLS1.2` | Minimum TLS version. |
+    | `tls.maximum_version` | `TLS1.3` | Maximum TLS version. |
+
+    ### Multi-server failover
+
+    PostgreSQL supports additional server entries for failover. Authelia falls back to these if the primary server is unavailable.
+
+    ```yaml
+    storage:
+      encryption_key: 'you_must_generate_a_random_string_of_more_than_twenty_chars'
+      postgres:
+        address: 'tcp://primary.postgres.example.com:5432'
+        database: 'authelia'
+        username: 'authelia'
+        password: 'mypassword'
+        servers:
+          - address: 'tcp://replica1.postgres.example.com:5432'
+            tls:
+              server_name: 'replica1.postgres.example.com'
+              skip_verify: false
+              minimum_version: 'TLS1.2'
+              maximum_version: 'TLS1.3'
+    ```
+  </Tab>
+</Tabs>
+
+## Database migrations
+
+Authelia runs schema migrations automatically on startup. You do not need to apply them manually. If the schema is behind the current version, Authelia migrates it before accepting connections.
+
+<Note>
+Migrations are applied forward only on startup. Downgrading requires manual intervention.
+</Note>
+
+## Checking schema version
+
+Use the Authelia CLI to inspect the current database schema version:
+
+```bash
+authelia storage schema-info
+authelia storage schema-info --config /config/configuration.yml
+```
+
+Example output:
+
+```
+Schema Version: 1
+Schema Upgrade Available: yes (to version 2)
+```

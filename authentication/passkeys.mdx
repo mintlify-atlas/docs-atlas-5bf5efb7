@@ -1,0 +1,173 @@
+---
+title: "Passkeys"
+description: "Passwordless authentication with WebAuthn passkeys"
+---
+
+Passkeys are WebAuthn credentials that allow users to authenticate without a password. Instead of typing a username and password, the user's device — or a synced credential in a password manager — proves their identity using a private key that never leaves the device.
+
+<Info>
+  Passkeys in Authelia act as a **first-factor** replacement. Unlike a WebAuthn security key used as a second factor, a passkey alone is sufficient to satisfy a `one_factor` access control policy.
+</Info>
+
+---
+
+## How passkeys differ from WebAuthn security keys
+
+Both passkeys and WebAuthn security keys use the same underlying FIDO2/WebAuthn protocol, but they serve different roles in the authentication flow:
+
+| | WebAuthn security key (2FA) | Passkey (passwordless) |
+|---|---|---|
+| **Factor** | Second factor | First factor |
+| **Password required** | Yes | No |
+| **Credential storage** | On the hardware device | On the device or synced to a password manager |
+| **Discoverability** | Not required | Required (resident key) |
+| **Access control policy** | `two_factor` | `one_factor` |
+
+<Note>
+  Passkeys require **discoverable credentials** (also called resident keys). The authenticator must be able to return a credential without the relying party first providing a credential ID hint — this is what makes login possible without entering a username.
+</Note>
+
+---
+
+## Enabling passkey login
+
+Passkey login is disabled by default. Enable it by setting `enable_passkey_login: true` in the `webauthn:` configuration block:
+
+```yaml
+webauthn:
+  disable: false
+  enable_passkey_login: true
+  display_name: 'Authelia'
+  attestation_conveyance_preference: 'indirect'
+  timeout: '60 seconds'
+  selection_criteria:
+    ## 'platform' selects built-in authenticators (Face ID, Touch ID, Windows Hello).
+    ## 'cross-platform' selects hardware keys like YubiKey.
+    ## Omit to allow both.
+    attachment: 'platform'
+    discoverability: 'required'
+    user_verification: 'required'
+```
+
+<Warning>
+  Setting `discoverability: 'required'` and `user_verification: 'required'` is strongly recommended when passkeys are used as a first factor. Without these, the authenticator may not produce a credential suitable for passwordless login.
+</Warning>
+
+---
+
+## Supported platforms
+
+Passkeys are supported across a broad range of platforms and browsers:
+
+<CardGroup cols={2}>
+  <Card title="macOS / iOS" icon="apple">
+    Safari, Chrome, and Firefox support passkeys via Touch ID, Face ID, and iCloud Keychain sync. Passkeys registered on macOS are available on iOS and vice versa when signed in to the same Apple ID.
+  </Card>
+  <Card title="Windows" icon="windows">
+    Windows Hello (PIN, fingerprint, face) is supported in Chrome, Edge, and Firefox on Windows 10 and later.
+  </Card>
+  <Card title="Android" icon="smartphone">
+    Chrome on Android supports passkeys via the device's biometric sensor and Google Password Manager sync across Android devices signed in to the same Google account.
+  </Card>
+  <Card title="Hardware security keys" icon="usb">
+    FIDO2-certified hardware keys (e.g., YubiKey 5 series) can store resident credentials and be used as passkeys across any device they are plugged into.
+  </Card>
+  <Card title="Password managers" icon="lock">
+    1Password, Bitwarden, and Dashlane support creating and syncing passkeys. Credentials are available on any device where the password manager is installed.
+  </Card>
+  <Card title="Cross-device authentication" icon="laptop">
+    Chrome and Safari support scanning a QR code with a phone to use the phone's passkey to log in on a desktop browser via Bluetooth proximity.
+  </Card>
+</CardGroup>
+
+---
+
+## Registering a passkey
+
+<Steps>
+  <Step title="Sign in with your password">
+    Log in to Authelia using your username and password as normal.
+  </Step>
+  <Step title="Open settings">
+    Navigate to the Authelia portal settings page and select **WebAuthn credentials**.
+  </Step>
+  <Step title="Add a passkey">
+    Click **Add passkey**. Authelia sends a registration challenge to the browser with `discoverability: 'required'` so the credential is stored as a resident key on the authenticator.
+  </Step>
+  <Step title="Interact with your authenticator">
+    Your browser prompts you to use your platform authenticator (Touch ID, Face ID, Windows Hello, or a hardware key). Complete the gesture to create the credential.
+  </Step>
+  <Step title="Name your passkey">
+    Give the passkey a descriptive name (e.g., "MacBook Touch ID" or "YubiKey 5 NFC") so you can identify it later in the credential list.
+  </Step>
+  <Step title="Registration complete">
+    The public key is stored in Authelia. The corresponding private key remains on your device and is never transmitted.
+  </Step>
+</Steps>
+
+---
+
+## Logging in with a passkey
+
+<Steps>
+  <Step title="Navigate to the Authelia portal">
+    Open the Authelia login page. If passkey login is enabled, a **Sign in with a passkey** option appears alongside the username/password form.
+  </Step>
+  <Step title="Initiate passkey login">
+    Click **Sign in with a passkey**. Authelia sends a discoverable-credential authentication challenge to the browser. No username is required at this stage.
+  </Step>
+  <Step title="Browser prompts for authenticator">
+    The browser displays a list of available passkeys for the Authelia origin (or prompts you to use a hardware key or scan a QR code with your phone). Select the credential you want to use.
+  </Step>
+  <Step title="Authenticate">
+    Complete the biometric gesture or PIN on your device. The authenticator signs the challenge with the stored private key.
+  </Step>
+  <Step title="Access granted">
+    Authelia verifies the signature against the stored public key. If valid, the session is established and the user is redirected to the requested application.
+  </Step>
+</Steps>
+
+<Tip>
+  Users with a `two_factor` access control policy applied to their resources will still need to complete a second factor after passkey login — the passkey satisfies only the first factor. For fully passwordless access to protected resources, consider using the passkey combined with a separate second-factor method, or adjust the access control policy accordingly.
+</Tip>
+
+---
+
+## Credential management
+
+Users can manage their registered passkeys from the Authelia settings portal. Each credential displays:
+
+- The credential name set during registration
+- The registration date
+- The last-used date
+- The AAGUID (authenticator model identifier)
+
+Credentials can be removed individually. Removing a credential revokes the ability to use that authenticator for login.
+
+<Warning>
+  Ensure you always have at least one other authentication method (password + TOTP, or a second passkey) registered before removing an existing passkey. Losing access to all credentials will lock you out of your account.
+</Warning>
+
+---
+
+## Filtering and restricting passkey authenticators
+
+Authelia's WebAuthn filtering options apply to passkey registrations as well. You can restrict which authenticator models are permitted:
+
+```yaml
+webauthn:
+  enable_passkey_login: true
+  filtering:
+    ## Block authenticators that can export credentials (e.g. some syncing implementations).
+    prohibit_backup_eligibility: false
+
+    ## Only allow specific authenticator models by AAGUID.
+    ## Example: restrict to YubiKey 5 series.
+    permitted_aaguids:
+      - 'fa2b99dc-9e39-4257-8f92-4a30d23c4118'
+
+    ## Block specific authenticator models by AAGUID.
+    prohibited_aaguids: []
+```
+
+For environments requiring hardware-bound passkeys (non-exportable credentials), set `prohibit_backup_eligibility: true`. This prevents the registration of synced passkeys from password managers or platform sync services like iCloud Keychain or Google Password Manager.

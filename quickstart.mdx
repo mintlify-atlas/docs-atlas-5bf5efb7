@@ -1,80 +1,280 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quick Start"
+description: "Get Authelia running locally with Docker Compose in minutes — no DNS or certificates required."
 ---
 
-## Get started in three steps
-
-Get your documentation site running locally and make your first customization.
-
-### Step 1: Set up your local environment
-
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+This guide uses the **local** Docker Compose example from the Authelia repository. It sets up Authelia with Traefik as a reverse proxy, using self-signed certificates and `/etc/hosts` entries so you can test everything on a single machine.
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  The local example is for testing only. Domains are defined in your hosts file and certificates are self-signed. For internet-facing deployments, see the [Deployment](/deployment) guide.
 </Note>
+
+## Prerequisites
+
+<CardGroup cols={2}>
+  <Card title="Docker Engine" icon="docker">
+    Docker Engine 20.10 or later with the Compose plugin (`docker compose`) or standalone Docker Compose v2.
+  </Card>
+  <Card title="Available ports" icon="network-wired">
+    Ports 80 and 443 must be free on your host machine.
+  </Card>
+</CardGroup>
+
+Verify your Docker installation:
+
+```bash
+docker --version
+docker compose version
+```
+
+## Step 1: Clone the repository
+
+```bash
+git clone https://github.com/authelia/authelia.git
+cd authelia/examples/compose/local
+```
+
+## Step 2: Review the Compose file
+
+The local example ships with a complete `compose.yml`. It defines four services:
+
+```yaml
+---
+networks:
+  net:
+    driver: 'bridge'
+
+services:
+  authelia:
+    image: 'authelia/authelia'
+    container_name: authelia
+    volumes:
+      - './authelia:/config'
+    networks:
+      net: {}
+    labels:
+      traefik.enable: 'true'
+      traefik.http.routers.authelia.rule: 'Host(`authelia.example.com`)'
+      traefik.http.routers.authelia.entrypoints: 'https'
+      traefik.http.routers.authelia.tls: 'true'
+      traefik.http.routers.authelia.tls.options: 'default'
+      traefik.http.middlewares.authelia.forwardauth.address: 'http://authelia:9091/api/authz/forward-auth'
+      traefik.http.middlewares.authelia.forwardauth.trustForwardHeader: 'true'
+      traefik.http.middlewares.authelia.forwardauth.authResponseHeaders: 'Remote-User,Remote-Groups,Remote-Name,Remote-Email'
+    restart: 'unless-stopped'
+    environment:
+      TZ: 'Australia/Melbourne'
+
+  traefik:
+    image: 'traefik:v3.6.12'
+    container_name: 'traefik'
+    volumes:
+      - './traefik:/etc/traefik'
+      - '/var/run/docker.sock:/var/run/docker.sock'
+    networks:
+      net: {}
+    ports:
+      - '80:80/tcp'
+      - '443:443/tcp'
+    command:
+      - '--api'
+      - '--providers.docker=true'
+      - '--providers.docker.exposedByDefault=false'
+      - '--providers.file.filename=/etc/traefik/certificates.yml'
+      - '--entrypoints.http.address=:80'
+      - '--entrypoints.https.address=:443'
+      - '--entrypoints.http.http.redirections.entrypoint.to=https'
+      - '--entrypoints.http.http.redirections.entrypoint.scheme=https'
+
+  secure:
+    image: 'traefik/whoami'
+    container_name: 'secure'
+    networks:
+      net: {}
+    labels:
+      traefik.enable: 'true'
+      traefik.http.routers.secure.rule: 'Host(`secure.example.com`)'
+      traefik.http.routers.secure.entrypoints: 'https'
+      traefik.http.routers.secure.tls: 'true'
+      traefik.http.routers.secure.middlewares: 'authelia@docker'
+    restart: 'unless-stopped'
+
+  public:
+    image: 'traefik/whoami'
+    container_name: 'public'
+    networks:
+      net: {}
+    labels:
+      traefik.enable: 'true'
+      traefik.http.routers.public.rule: 'Host(`public.example.com`)'
+      traefik.http.routers.public.entrypoints: 'https'
+      traefik.http.routers.public.tls: 'true'
+      traefik.http.routers.public.middlewares: 'authelia@docker'
+    restart: 'unless-stopped'
+```
+
+`secure.example.com` requires two-factor authentication; `public.example.com` is bypassed. Both are backed by a simple `whoami` service that echoes request headers.
+
+## Step 3: Review the Authelia configuration
+
+The `authelia/configuration.yml` file in the local example provides a minimal working configuration:
+
+```yaml
+---
+server:
+  address: 'tcp://:9091'
+
+log:
+  level: 'debug'
+
+totp:
+  issuer: 'authelia.com'
+
+identity_validation:
+  reset_password:
+    jwt_secret: 'a_very_important_secret'
+
+authentication_backend:
+  file:
+    path: '/config/users_database.yml'
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    - domain: 'public.example.com'
+      policy: 'bypass'
+    - domain: 'traefik.example.com'
+      policy: 'one_factor'
+    - domain: 'secure.example.com'
+      policy: 'two_factor'
+
+session:
+  secret: 'insecure_session_secret'
+  cookies:
+    - name: 'authelia_session'
+      domain: 'example.com'
+      authelia_url: 'https://authelia.example.com'
+      expiration: '1 hour'
+      inactivity: '5 minutes'
+      default_redirection_url: 'https://public.example.com'
+
+regulation:
+  max_retries: 3
+  find_time: '2 minutes'
+  ban_time: '5 minutes'
+
+storage:
+  encryption_key: 'you_must_generate_a_random_string_of_more_than_twenty_chars_and_configure_this'
+  local:
+    path: '/config/db.sqlite3'
+
+notifier:
+  filesystem:
+    filename: '/config/notification.txt'
+```
+
+<Warning>
+  This configuration contains insecure placeholder secrets (`insecure_session_secret`, `a_very_important_secret`). **Never use these values in a production environment.** Generate unique random strings for all secrets before deploying publicly.
+</Warning>
+
+The user database at `authelia/users_database.yml` defines who can log in:
+
+```yaml
+---
+users:
+  authelia:
+    disabled: false
+    displayname: 'Authelia User'
+    # Generated with: docker run --rm authelia/authelia:latest authelia crypto hash generate argon2
+    password: '$argon2id$v=19$m=65536,t=3,p=4$...'
+    email: 'authelia@example.com'
+    groups:
+      - 'admins'
+      - 'dev'
+```
+
+<Tip>
+  Generate a password hash with: `docker run --rm authelia/authelia:latest authelia crypto hash generate argon2 --password 'yourpassword'`
+</Tip>
+
+## Step 4: Add hosts entries
+
+The local example uses `example.com` subdomains resolved via `/etc/hosts`. Add these entries:
+
+```bash
+echo "127.0.0.1 authelia.example.com" | sudo tee -a /etc/hosts
+echo "127.0.0.1 traefik.example.com"  | sudo tee -a /etc/hosts
+echo "127.0.0.1 secure.example.com"   | sudo tee -a /etc/hosts
+echo "127.0.0.1 public.example.com"   | sudo tee -a /etc/hosts
+```
+
+## Step 5: Start Authelia
+
+<Steps>
+  <Step title="Run the setup script (optional)">
+    The local example includes a `setup.sh` that generates self-signed certificates for the Traefik TLS configuration. Run it once before first launch:
+
+    ```bash
+    bash setup.sh
+    ```
+  </Step>
+  <Step title="Start all services">
+    ```bash
+    docker compose up -d
+    ```
+
+    Docker will pull the images and start Authelia, Traefik, and the two `whoami` demo services.
+  </Step>
+  <Step title="Check the logs">
+    ```bash
+    docker compose logs -f authelia
+    ```
+
+    Look for `Listening for HTTPS connections` to confirm Authelia started successfully.
+  </Step>
+</Steps>
+
+## Step 6: Verify Authelia is running
+
+<Steps>
+  <Step title="Check the health endpoint">
+    Authelia exposes a health endpoint at port 9091. Query it directly from the container network or host:
+
+    ```bash
+    docker exec authelia wget -qO- http://localhost:9091/api/health
+    ```
+
+    A healthy response looks like:
+
+    ```json
+    {"status":"OK"}
+    ```
+  </Step>
+  <Step title="Open the portal">
+    Navigate to `https://authelia.example.com` in your browser. Accept the self-signed certificate warning and you should see the Authelia login portal.
+  </Step>
+  <Step title="Test access control">
+    Try accessing `https://public.example.com` (should load immediately with no login) and `https://secure.example.com` (should redirect to the Authelia portal and require two-factor authentication after login).
+  </Step>
+</Steps>
+
+<Note>
+  The Dockerfile configures a built-in health check: `HEALTHCHECK --interval=30s --timeout=3s --start-period=1m CMD /app/healthcheck.sh`. You can also inspect container health with `docker inspect --format='{{.State.Health.Status}}' authelia`.
+</Note>
+
+## What to do next
+
+<CardGroup cols={2}>
+  <Card title="Deployment" icon="server" href="/deployment">
+    Move to a production-ready setup: Kubernetes, Helm, bare metal, or Docker with Let's Encrypt.
+  </Card>
+  <Card title="Access Control" icon="lock" href="/access-control/overview">
+    Write fine-grained rules by domain, path, HTTP method, user, and group.
+  </Card>
+  <Card title="Second Factor" icon="shield-check" href="/authentication/second-factor">
+    Configure TOTP, WebAuthn/FIDO2 security keys, or Duo Push.
+  </Card>
+  <Card title="OpenID Connect" icon="key" href="/identity-provider/openid-connect">
+    Use Authelia as a certified OAuth 2.0 / OIDC identity provider for your apps.
+  </Card>
+</CardGroup>

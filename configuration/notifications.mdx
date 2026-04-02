@@ -1,0 +1,152 @@
+---
+title: "Notifications"
+description: "Configure email notifications for password reset and account events"
+---
+
+Authelia sends notifications to users for specific account events. You must configure exactly one notifier — either `filesystem` for development or `smtp` for production.
+
+## What notifications are sent
+
+- **Password reset** — a link for the user to complete the reset password flow
+- **Elevated session OTP** — a one-time code required when managing credentials (adding/removing TOTP, WebAuthn devices, etc.)
+
+## Filesystem notifier
+
+The filesystem notifier writes notification content to a text file on disk instead of sending email. It is intended for local development and testing.
+
+```yaml
+notifier:
+  filesystem:
+    filename: '/config/notification.txt'
+```
+
+<Warning>
+The filesystem notifier is not suitable for production. Notifications are written to a local file — real users will never receive them. Use the SMTP notifier in any environment where actual email delivery is required.
+</Warning>
+
+## SMTP notifier
+
+The SMTP notifier sends notifications via an external mail server using the PLAIN or LOGIN authentication methods.
+
+```yaml
+notifier:
+  smtp:
+    address: 'smtp://127.0.0.1:25'
+    timeout: '5 seconds'
+    username: 'test'
+    password: 'password'
+    sender: 'Authelia <admin@example.com>'
+    identifier: 'localhost'
+    subject: '[Authelia] {title}'
+    startup_check_address: 'test@authelia.com'
+    disable_require_tls: false
+    disable_html_emails: false
+    tls:
+      server_name: 'smtp.example.com'
+      skip_verify: false
+      minimum_version: 'TLS1.2'
+      maximum_version: 'TLS1.3'
+```
+
+### Required fields
+
+| Option | Description |
+|---|---|
+| `address` | SMTP server address in `[scheme://]host[:port]` format. Schemes: `smtp`, `submission`, `submissions`. |
+| `sender` | The `From` address used in outgoing emails. Accepts plain email or RFC 5322 `Name <email>` format. |
+
+### All SMTP options
+
+<AccordionGroup>
+  <Accordion title="Connection settings">
+    | Option | Default | Description |
+    |---|---|---|
+    | `address` | — | SMTP server address. |
+    | `timeout` | `5 seconds` | Connection and command timeout. |
+    | `username` | — | SMTP authentication username. |
+    | `password` | — | SMTP authentication password. Can be set via secret file. |
+    | `identifier` | `localhost` | Hostname sent in the EHLO/HELO command. Some servers reject `localhost`. |
+    | `startup_check_address` | `test@authelia.com` | Address used during startup to verify SMTP connectivity. |
+  </Accordion>
+  <Accordion title="Email settings">
+    | Option | Default | Description |
+    |---|---|---|
+    | `sender` | — | The `MAIL FROM` address and email `From` header. |
+    | `subject` | `[Authelia] {title}` | Email subject template. `{title}` is replaced with the notification title. |
+    | `disable_html_emails` | `false` | Send plain-text only emails instead of HTML. |
+  </Accordion>
+  <Accordion title="TLS settings">
+    By default, Authelia requires TLS for all SMTP connections. Configure TLS using the `tls` block.
+
+    | Option | Default | Description |
+    |---|---|---|
+    | `tls.server_name` | — | Certificate CN/SAN to validate. Not required if the SAN matches the address hostname. |
+    | `tls.skip_verify` | `false` | Skip server certificate verification. Strongly discouraged. |
+    | `tls.minimum_version` | `TLS1.2` | Minimum TLS version. |
+    | `tls.maximum_version` | `TLS1.3` | Maximum TLS version. |
+    | `disable_require_tls` | `false` | Disable the TLS requirement. Only applies to unauthenticated connections. |
+  </Accordion>
+</AccordionGroup>
+
+### Common provider examples
+
+<CodeGroup>
+
+```yaml Gmail / Google Workspace
+notifier:
+  smtp:
+    address: 'submissions://smtp.gmail.com:465'
+    username: 'you@gmail.com'
+    password: 'your_app_password'
+    sender: 'Authelia <you@gmail.com>'
+    tls:
+      server_name: 'smtp.gmail.com'
+```
+
+```yaml SendGrid
+notifier:
+  smtp:
+    address: 'submissions://smtp.sendgrid.net:465'
+    username: 'apikey'
+    password: 'your_sendgrid_api_key'
+    sender: 'Authelia <noreply@example.com>'
+    tls:
+      server_name: 'smtp.sendgrid.net'
+```
+
+```yaml Mailgun
+notifier:
+  smtp:
+    address: 'submission://smtp.mailgun.org:587'
+    username: 'postmaster@mg.example.com'
+    password: 'your_mailgun_password'
+    sender: 'Authelia <noreply@example.com>'
+    tls:
+      server_name: 'smtp.mailgun.org'
+```
+
+</CodeGroup>
+
+## Startup check
+
+When the SMTP notifier is configured, Authelia contacts the mail server at startup to verify the connection and authentication settings are correct. It uses `startup_check_address` as the test recipient.
+
+<Tip>
+You can run the same check on demand without starting the full server by using `authelia config validate`. This will surface SMTP connectivity issues before deployment.
+</Tip>
+
+## Disabling the startup check
+
+If your SMTP server is not available at Authelia's startup time (for example, in certain orchestration environments), you can disable the check:
+
+```yaml
+notifier:
+  disable_startup_check: true
+  smtp:
+    address: 'smtp://mail.example.com:25'
+    sender: 'Authelia <noreply@example.com>'
+```
+
+<Warning>
+Disabling the startup check means misconfigurations will only surface when Authelia attempts to send a real notification. Users may silently fail to receive password reset emails.
+</Warning>
